@@ -27,11 +27,20 @@ self.addEventListener("activate", (event) =>
   )
 );
 
+// Lookups whose URL says where the traveler was standing. The page keeps its
+// own copy for offline use (the `seasons-nearby:` keys, cleared at sign-out);
+// this cache kept a second one that outlived sign-out, so the next person at
+// the computer could read off where the last one had been. Never stored here.
+const NEVER_CACHE = ["/api/places"];
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (NEVER_CACHE.some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`))) {
+    return;
+  }
 
   // Documents go to the network first, falling back to cache only when the
   // request actually fails. Belt and braces alongside the versioned cache
@@ -46,7 +55,9 @@ self.addEventListener("fetch", (event) => {
       const cached = await cache.match(req);
       const network = fetch(req)
         .then((res) => {
-          if (res && res.ok) cache.put(req, res.clone());
+          // A response that asks not to be stored isn't, offline or not.
+          const noStore = /no-store/i.test(res?.headers.get("cache-control") || "");
+          if (res && res.ok && !noStore) cache.put(req, res.clone());
           return res;
         })
         .catch(() => cached);

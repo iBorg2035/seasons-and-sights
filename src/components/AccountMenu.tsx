@@ -91,7 +91,7 @@ export function AccountMenu() {
     const losses: string[] = [];
     try {
       const synced = await flushToCloud(userId);
-      const held = await heldReceiptCount().catch(() => 0);
+      const held = await heldReceiptCount().catch(() => null);
       // Drafts only live in the page: clearing the device drops them, and
       // sign-out doesn't navigate, so the page's own leave guard never fires.
       for (const what of unsavedWork()) {
@@ -102,7 +102,12 @@ export function AccountMenu() {
           "Some changes haven't reached your account yet (you may be offline) and will be lost."
         );
       }
-      if (held > 0) {
+      if (held === null) {
+        // Couldn't read the photo store — say so rather than guess "none".
+        losses.push(
+          "Couldn't check for receipt photos waiting to be scanned on this device. Any there will be deleted."
+        );
+      } else if (held > 0) {
         losses.push(
           `${held} receipt photo${held === 1 ? "" : "s"} waiting to be scanned will be deleted.`
         );
