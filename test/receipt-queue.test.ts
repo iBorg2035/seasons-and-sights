@@ -7,8 +7,10 @@ import {
   QUEUE_CAP,
   STALE_CLAIM_MS,
   claimNext,
+  clearAllQueues,
   clearQueue,
   completeExtraction,
+  countAllQueued,
   dequeue,
   enqueue,
   failExtraction,
@@ -259,5 +261,16 @@ describe("clearing a trip", () => {
 
     expect(await listQueue("t1")).toHaveLength(0);
     expect(await listQueue("t2")).toHaveLength(1);
+  });
+});
+
+describe("counting before sign-out", () => {
+  it("counts every trip's photos — exactly the set clearAllQueues removes", async () => {
+    await enqueue("t1", photo());
+    await enqueue("t1", photo());
+    await enqueue("gone-from-the-list", photo());
+    expect(await countAllQueued()).toBe(3);
+    await clearAllQueues();
+    expect(await countAllQueued()).toBe(0);
   });
 });

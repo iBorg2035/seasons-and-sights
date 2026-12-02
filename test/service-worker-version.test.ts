@@ -46,3 +46,83 @@ describe("serving a document", () => {
     expect(sw).toMatch(/\.catch\(\(\) => cached\)/);
   });
 });
+
+/**
+ * Runs the real sw.js against a stand-in for the worker's globals, so what is
+ * asserted is what it does with a request, not how its source reads.
+ */
+function loadWorker() {
+  const handlers: Record<string, (event: unknown) => void> = {};
+  const puts: string[] = [];
+  const self = {
+    location: { href: "https://app.test/sw.js?v=b1", origin: "https://app.test" },
+    addEventListener: (type: string, fn: (event: unknown) => void) => {
+      handlers[type] = fn;
+    },
+    skipWaiting() {},
+  };
+  const caches = {
+    open: async () => ({
+      match: async () => undefined,
+      put: async (req: { url: string }) => {
+        puts.push(req.url);
+      },
+    }),
+  };
+  let response = new Response("{}", { status: 200 });
+  const fetchStub = async () => response;
+  new Function("self", "caches", "fetch", sw)(self, caches, fetchStub);
+
+  async function request(url: string) {
+    let responded: Promise<unknown> | undefined;
+    handlers.fetch({
+      request: { method: "GET", url, mode: "cors" },
+      respondWith: (p: Promise<unknown>) => {
+        responded = p;
+      },
+    });
+    await responded;
+    await new Promise((r) => setTimeout(r, 0)); // let the cache write land
+    return { handled: responded !== undefined };
+  }
+  return {
+    request,
+    puts,
+    respondWith: (r: Response) => {
+      response = r;
+    },
+  };
+}
+
+describe("what the offline cache keeps", () => {
+  // Regression: nearby lookups, whose URLs carry the traveler's coordinates,
+  // were stored here and outlived sign-out.
+  it("never stores a lookup made from where the traveler stood", async () => {
+    const worker = loadWorker();
+    const { handled } = await worker.request(
+      "https://app.test/api/places?lat=13.756&lng=100.502&category=food&radius=800"
+    );
+    expect(handled).toBe(false);
+    expect(worker.puts).toEqual([]);
+  });
+
+  it("still keeps destination data for offline use", async () => {
+    const worker = loadWorker();
+    await worker.request("https://app.test/api/climate?lat=-13.5&lng=-71.9");
+    expect(worker.puts).toEqual(["https://app.test/api/climate?lat=-13.5&lng=-71.9"]);
+  });
+
+  it("doesn't store a response that says not to", async () => {
+    const worker = loadWorker();
+    worker.respondWith(
+      new Response("{}", { status: 200, headers: { "cache-control": "private, no-store" } })
+    );
+    await worker.request("https://app.test/api/weather?lat=1&lng=2");
+    expect(worker.puts).toEqual([]);
+  });
+
+  it("purges at sign-out the same paths it refuses to store", async () => {
+    const { PRIVATE_CACHED_PATHS } = await import("@/lib/local-user-data");
+    for (const path of PRIVATE_CACHED_PATHS) expect(sw).toContain(`"${path}"`);
+  });
+});

@@ -15,7 +15,12 @@ import {
 } from "@/lib/trip-records";
 import { ALL_TRIP_ENTITIES } from "@/lib/trip-entities";
 import { migrateLegacyTicks } from "@/lib/checklist-progress";
-import { clearAllQueues, clearQueue, listQueue } from "@/lib/receipt-queue";
+import {
+  clearAllQueues,
+  clearQueue,
+  countAllQueued,
+  isQueueAvailable,
+} from "@/lib/receipt-queue";
 import { endSessionEpoch } from "@/lib/session-epoch";
 import { PASSPORT_EVENT, PASSPORT_KEY } from "@/lib/passport";
 import {
@@ -118,18 +123,35 @@ function isWellFormed(r: unknown): r is { id: string; updatedAt: number } {
   return typeof id === "string" && Number.isFinite(updatedAt);
 }
 
-/** Receipt photos held on this device for a later scan. They exist only
- *  here — they're never uploaded — so clearing them loses them. */
-export async function heldReceiptCount(): Promise<number> {
-  let n = 0;
-  for (const trip of getSavedTrips()) {
-    try {
-      n += (await listQueue(trip.id)).length;
-    } catch {
-      // IndexedDB unavailable: there's nothing held to lose.
-    }
+/** How long sign-out waits to learn whether photos are held. */
+export const HELD_COUNT_TIMEOUT_MS = 3000;
+
+/**
+ * Receipt photos held on this device for a later scan. They exist only here
+ * — they're never uploaded — so clearing them loses them.
+ *
+ * `null` means "couldn't tell", and callers must warn on it. This used to
+ * swallow a read error as 0, so a store that failed to open (quota, a
+ * blocked upgrade, a corrupt profile) skipped the warning — and sign-out then
+ * deleted the photos it had just failed to count. Only a browser with no
+ * IndexedDB at all truly holds none.
+ */
+export async function heldReceiptCount(): Promise<number | null> {
+  if (!isQueueAvailable()) return 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      countAllQueued(),
+      // A store that never answers mustn't hang sign-out either.
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), HELD_COUNT_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
-  return n;
 }
 
 /**
@@ -141,6 +163,26 @@ export function clearTripData(tripId: string): void {
   for (const entity of ALL_TRIP_ENTITIES) clearRecords(entity, tripId);
   // Not a trip-record: held photos live in IndexedDB.
   void clearQueue(tripId).catch(() => {});
+}
+
+/**
+ * Offline-cache entries that record where the traveler stood. The service
+ * worker no longer stores these, but a browser that ran an older worker still
+ * holds some — and the cache is only replaced on the next release.
+ */
+export const PRIVATE_CACHED_PATHS = ["/api/places"];
+
+async function purgePrivateCacheEntries(): Promise<void> {
+  if (typeof caches === "undefined") return;
+  for (const name of await caches.keys()) {
+    const cache = await caches.open(name);
+    for (const req of await cache.keys()) {
+      const { pathname } = new URL(req.url);
+      if (PRIVATE_CACHED_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+        await cache.delete(req);
+      }
+    }
+  }
 }
 
 /** Take every trace of the signed-in traveler off this device. */
@@ -170,5 +212,9 @@ export async function clearLocalUserData(): Promise<void> {
   notifySavedTripsChanged();
   // An open destination page still showed the old passport's visa line.
   window.dispatchEvent(new Event(PASSPORT_EVENT));
-  await clearAllQueues().catch(() => {});
+  // Side by side: either store hanging mustn't hold up the other.
+  await Promise.all([
+    clearAllQueues().catch(() => {}),
+    purgePrivateCacheEntries().catch(() => {}),
+  ]);
 }

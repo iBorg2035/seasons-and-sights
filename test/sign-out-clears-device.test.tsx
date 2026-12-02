@@ -16,7 +16,7 @@ const remote = {
   records: vi.fn(),
   push: vi.fn(),
 };
-const queue = { list: vi.fn(), clear: vi.fn(), clearAll: vi.fn() };
+const queue = { list: vi.fn(), clear: vi.fn(), clearAll: vi.fn(), countAll: vi.fn() };
 const signOutMock = vi.fn();
 
 vi.mock("@/lib/supabase/trips", async (orig) => ({
@@ -33,6 +33,8 @@ vi.mock("@/lib/receipt-queue", () => ({
   listQueue: (...a: unknown[]) => queue.list(...a),
   clearQueue: (...a: unknown[]) => queue.clear(...a),
   clearAllQueues: () => queue.clearAll(),
+  countAllQueued: () => queue.countAll(),
+  isQueueAvailable: () => true,
 }));
 vi.mock("@/lib/contexts/auth-context", () => ({
   useAuth: () => ({
@@ -54,6 +56,8 @@ import { getActiveTripId, setActiveTripId } from "@/lib/active-trip";
 import {
   clearLocalUserData,
   flushToCloud,
+  heldReceiptCount,
+  HELD_COUNT_TIMEOUT_MS,
 } from "@/lib/local-user-data";
 import { VisaByNationality } from "@/components/VisaByNationality";
 import { AccountMenu } from "@/components/AccountMenu";
@@ -80,6 +84,7 @@ beforeEach(() => {
   queue.list.mockResolvedValue([]);
   queue.clear.mockResolvedValue(undefined);
   queue.clearAll.mockResolvedValue(undefined);
+  queue.countAll.mockResolvedValue(0);
   signOutMock.mockResolvedValue({});
 });
 afterEach(() => {
@@ -147,6 +152,62 @@ describe("clearLocalUserData", () => {
     await clearLocalUserData();
     expect(localStorage.getItem("theme")).toBe("light");
     expect(localStorage.getItem("seasons-onboarded")).toBe("1");
+  });
+});
+
+describe("heldReceiptCount", () => {
+  it("counts photos of every trip, listed or not — the set sign-out deletes", async () => {
+    queue.countAll.mockResolvedValue(3);
+    expect(await heldReceiptCount()).toBe(3);
+  });
+
+  it("gives up as 'unknown' when the store never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      queue.countAll.mockReturnValue(new Promise(() => {}));
+      const result = heldReceiptCount();
+      await vi.advanceTimersByTimeAsync(HELD_COUNT_TIMEOUT_MS);
+      expect(await result).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("the offline cache at sign-out", () => {
+  // Regression: the service worker stored nearby lookups, whose URLs carry
+  // the traveler's coordinates, and nothing removed them at sign-out.
+  it("drops cached location lookups and keeps everything else", async () => {
+    const store = new Map<string, Map<string, Request>>();
+    const fake = {
+      keys: async () => [...store.keys()],
+      open: async (name: string) => {
+        const entries = store.get(name)!;
+        return {
+          keys: async () => [...entries.values()],
+          delete: async (req: Request) => entries.delete(req.url),
+        };
+      },
+    };
+    const entries = new Map<string, Request>();
+    for (const url of [
+      "https://app.test/api/places?lat=13.756&lng=100.502&category=food&radius=800",
+      "https://app.test/api/climate?lat=-13.5&lng=-71.9",
+      "https://app.test/trips",
+    ]) {
+      entries.set(url, new Request(url));
+    }
+    store.set("ss-build1", entries);
+    vi.stubGlobal("caches", fake);
+    try {
+      await clearLocalUserData();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect([...entries.keys()]).toEqual([
+      "https://app.test/api/climate?lat=-13.5&lng=-71.9",
+      "https://app.test/trips",
+    ]);
   });
 });
 
@@ -268,7 +329,7 @@ describe("Sign out", () => {
 
   it("warns about held receipt photos, which only exist on this device", async () => {
     seed();
-    queue.list.mockResolvedValue([{ id: "r1" }, { id: "r2" }]);
+    queue.countAll.mockResolvedValue(2);
     await clickSignOut();
     expect(screen.getByRole("alertdialog").textContent).toMatch(/2 receipt photos waiting/);
     await act(async () => {
@@ -276,6 +337,18 @@ describe("Sign out", () => {
     });
     expect(signOutMock).toHaveBeenCalled();
     expect(getSavedTrips()).toEqual([]);
+  });
+
+  // Regression: a read error was counted as "no photos", so sign-out skipped
+  // the warning and then deleted the photos it had failed to count.
+  it("warns when the photo store can't be read, instead of assuming it's empty", async () => {
+    seed();
+    queue.countAll.mockRejectedValue(new Error("QuotaExceededError"));
+    await clickSignOut();
+    expect(screen.getByRole("alertdialog").textContent).toMatch(/Couldn't check for receipt photos/);
+    fireEvent.click(screen.getByText("Stay signed in"));
+    expect(signOutMock).not.toHaveBeenCalled();
+    expect(queue.clearAll).not.toHaveBeenCalled();
   });
 
   it("doesn't depend on window.confirm, which a browser can suppress", async () => {

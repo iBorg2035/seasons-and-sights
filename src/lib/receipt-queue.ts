@@ -318,6 +318,20 @@ export async function clearQueue(tripId: string): Promise<void> {
 }
 
 /**
+ * How many photos are held on this device, across every trip — the same set
+ * `clearAllQueues` removes, so a warning built on it covers photos of trips
+ * no longer in the list too. Throws when the store can't be read.
+ */
+export async function countAllQueued(): Promise<number> {
+  const db = await openDb();
+  try {
+    return await runTx<number>(db, "readonly", (store) => store.count());
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Drop every held photo on this device, whatever trip it belongs to — for
  * sign-out, where photos of trips already gone from the list must go too.
  */
