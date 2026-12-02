@@ -90,8 +90,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (active) setLoading(false);
         });
       const { data: sub } = sb.auth.onAuthStateChange((event, session) => {
-        // Any way the session ends, in-flight syncs must not write back.
-        if (event === "SIGNED_OUT") endSessionEpoch();
+        if (event === "SIGNED_OUT") {
+          // Any way the session ends, in-flight syncs must not write back.
+          endSessionEpoch();
+          // And the device is cleared however it ended — not only through
+          // this tab's menu. Signing out in another tab, "sign out
+          // everywhere", or a revoked session all land here; without this the
+          // trips stayed on screen and on disk for the next person. The menu's
+          // own sign-out clears too; running it twice is harmless. Loaded on
+          // demand so the auth provider doesn't pull the sync code into
+          // every page.
+          void import("@/lib/local-user-data")
+            .then((m) => m.clearLocalUserData())
+            .catch(() => {});
+        }
         setUser(session?.user ?? null);
       });
       unsub = () => sub.subscription.unsubscribe();

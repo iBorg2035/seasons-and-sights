@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { getTrip, type DayStamp, type SavedTripLite } from "@/lib/saved-trips";
 import { SAVED_TRIPS_EVENT } from "@/lib/saved-trips";
-import { TRIP_RECORDS_EVENT } from "@/lib/trip-records";
+import { TRIP_RECORDS_EVENT, notifyTripRecordsChanged } from "@/lib/trip-records";
 import { listEntries, type JournalEntry } from "@/lib/journal";
 import { listExpenses, type Expense } from "@/lib/expenses";
 import { stopOnDay, tripDateRanges } from "@/lib/trip-plan";
@@ -15,7 +15,7 @@ import { JournalSection } from "@/components/JournalSection";
 import { ExpenseSection } from "@/components/ExpenseSection";
 import { useAuth } from "@/lib/contexts/auth-context";
 import { JOURNAL_ENTITY } from "@/lib/journal";
-import { EXPENSE_ENTITY } from "@/lib/expenses";
+import { DUP_OK_ENTITY, EXPENSE_ENTITY } from "@/lib/expenses";
 import { FX_ENTITY } from "@/lib/fx";
 import { mirrorRecord, syncRecords } from "@/lib/supabase/trip-records";
 import { useDocumentTitle } from "@/lib/use-document-title";
@@ -89,12 +89,16 @@ export function TripJournalView({ tripId }: { tripId: string }) {
     let cancelled = false;
     (async () => {
       // FX rates ride along: a rate confirmed on the phone should not have
-      // to be re-entered on the laptop.
-      for (const entity of [JOURNAL_ENTITY, EXPENSE_ENTITY, FX_ENTITY]) {
+      // to be re-entered on the laptop. So do "these look-alikes are really
+      // separate" marks — they were uploaded but never pulled back down, so
+      // the warning came back on every other device.
+      for (const entity of [JOURNAL_ENTITY, EXPENSE_ENTITY, FX_ENTITY, DUP_OK_ENTITY]) {
         await syncRecords(userId, tripId, entity);
         if (cancelled) return;
       }
-      reloadRecords();
+      // An event, not just our own reload: the expense list keeps its marks
+      // in its own state and re-reads them on it.
+      notifyTripRecordsChanged();
     })();
     return () => {
       cancelled = true;

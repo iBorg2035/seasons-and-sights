@@ -55,6 +55,7 @@ import {
   clearLocalUserData,
   flushToCloud,
 } from "@/lib/local-user-data";
+import { VisaByNationality } from "@/components/VisaByNationality";
 import { AccountMenu } from "@/components/AccountMenu";
 import { unsavedWork, useUnsavedGuard } from "@/lib/use-unsaved-guard";
 
@@ -125,6 +126,20 @@ describe("clearLocalUserData", () => {
     queue.clearAll.mockReturnValue(new Promise(() => {}));
     void clearLocalUserData();
     expect(getSavedTrips()).toEqual([]);
+  });
+
+  // Regression: the stored passport was removed but an open destination page
+  // kept showing it (and its visa line) until reload.
+  it("un-picks the passport on a destination page that's already open", async () => {
+    seed();
+    render(<VisaByNationality country="Thailand" fallback="Check before you go" />);
+    const pressed = () => screen.queryAllByRole("button", { pressed: true });
+    expect(pressed()).toHaveLength(1);
+    await act(async () => {
+      await clearLocalUserData();
+    });
+    expect(pressed()).toHaveLength(0);
+    expect(screen.getByText("Check before you go")).toBeTruthy();
   });
 
   it("keeps device preferences that aren't about the traveler", async () => {

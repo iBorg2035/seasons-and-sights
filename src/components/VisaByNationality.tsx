@@ -2,9 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PASSPORTS, visaFor, visaCheckUrl, type Passport } from "@/lib/visa";
-
-const KEY = "seasons-passport";
-const PASSPORT_EVENT = "seasons-passport-change";
+import { PASSPORT_EVENT, PASSPORT_KEY as KEY } from "@/lib/passport";
 
 /**
  * Passport-aware visa status. The choice is persisted and shared across every
