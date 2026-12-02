@@ -17,6 +17,7 @@ import { ALL_TRIP_ENTITIES } from "@/lib/trip-entities";
 import { migrateLegacyTicks } from "@/lib/checklist-progress";
 import { clearAllQueues, clearQueue, listQueue } from "@/lib/receipt-queue";
 import { endSessionEpoch } from "@/lib/session-epoch";
+import { PASSPORT_EVENT, PASSPORT_KEY } from "@/lib/passport";
 import {
   fetchRemoteTripsOrNull,
   mergeTrips,
@@ -40,7 +41,7 @@ import {
  */
 
 /** Personal keys outside the trips store and per-trip records. */
-const PERSONAL_KEYS = ["seasons-passport", "seasons-draft"];
+const PERSONAL_KEYS = [PASSPORT_KEY, "seasons-draft"];
 /** Older names for the checklist ticks, from before they were per-trip
  *  records: one bare key, then one keyed by the trip's region ids. */
 const LEGACY_KEYS = ["seasons-checklist"];
@@ -167,5 +168,7 @@ export async function clearLocalUserData(): Promise<void> {
   setActiveTripId(null);
   notifyTripRecordsChanged();
   notifySavedTripsChanged();
+  // An open destination page still showed the old passport's visa line.
+  window.dispatchEvent(new Event(PASSPORT_EVENT));
   await clearAllQueues().catch(() => {});
 }

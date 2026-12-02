@@ -41,6 +41,23 @@ describe("useDocumentTitle", () => {
     expect(document.title).toBe("My trips · Seasons & Sights");
   });
 
+  // Regression: signing out (or deleting the trip) while on its page left
+  // the trip's name in the tab for whoever used the browser next.
+  it("takes the name back out when the trip goes away", async () => {
+    const { rerender } = render(<Probe title="Winter loop" />);
+    expect(document.title).toBe("Winter loop · Seasons & Sights");
+    rerender(<Probe title={undefined} />);
+    expect(document.title).toBe("Seasons & Sights");
+  });
+
+  it("leaves a title someone else set since alone", async () => {
+    const { unmount } = render(<Probe title="Winter loop" />);
+    unmount();
+    document.title = "My trips · Seasons & Sights";
+    render(<Probe title={undefined} />);
+    expect(document.title).toBe("My trips · Seasons & Sights");
+  });
+
   it("two callers don't fight: the newest wins", async () => {
     render(
       <>

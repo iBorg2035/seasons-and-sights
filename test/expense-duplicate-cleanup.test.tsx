@@ -10,7 +10,9 @@ import {
   saveExpense,
   totalCents,
 } from "@/lib/expenses";
-import { loadTickSet } from "@/lib/ticks";
+import { loadTickSet, setTickIn } from "@/lib/ticks";
+import { notifyTripRecordsChanged } from "@/lib/trip-records";
+import { act } from "@testing-library/react";
 
 /**
  * Reported from the road with 19 real expenses logged and one accidental
@@ -122,6 +124,24 @@ describe("two real spends that happen to match", () => {
     // Persisted as a tick so it survives a reload and reaches other devices,
     // rather than living in component state until the next render.
     expect(loadTickSet(DUP_OK_ENTITY, "t1").size).toBe(1);
+  });
+
+  // Regression: the mark was uploaded but never pulled down or re-read, so a
+  // look-alike dismissed on the phone kept warning on the laptop.
+  it("honours a dismissal that arrives from another device while open", () => {
+    seedRealisticTrip();
+    render(<Harness />);
+    fireEvent.click(screen.getByText(/keep both/i));
+    const [key] = [...loadTickSet(DUP_OK_ENTITY, "t1")];
+    cleanup();
+    localStorage.removeItem(`seasons-${DUP_OK_ENTITY}:t1`);
+    render(<Harness />);
+    expect(screen.getByText(/look like the same/i)).toBeTruthy();
+    act(() => {
+      setTickIn(DUP_OK_ENTITY, "t1", key, true); // what a sync writes
+      notifyTripRecordsChanged();
+    });
+    expect(screen.queryByText(/look like the same/i)).toBeNull();
   });
 
   it("keeps both rows — dismissing is not a delete", () => {

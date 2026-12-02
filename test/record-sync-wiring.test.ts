@@ -71,6 +71,13 @@ describe("every record entity is reconciled on the trip page", () => {
     expect(read("src/components/TripJournalView.tsx")).toContain("FX_ENTITY");
   });
 
+  it("pulls down 'keep both' marks on the journal page, where they're made", () => {
+    // Regression: they were mirrored up but never synced back down.
+    expect(read("src/components/TripJournalView.tsx")).toMatch(
+      /for \(const entity of \[[^\]]*DUP_OK_ENTITY[^\]]*\]\)/
+    );
+  });
+
   it("takes held receipt photos with the trip when it's deleted", () => {
     // Not a trip-record, but just as much this trip's data — and a photo of a
     // deleted trip lingering in IndexedDB is a privacy problem, not just a leak.

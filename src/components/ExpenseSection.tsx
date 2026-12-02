@@ -43,6 +43,7 @@ import {
   setRate,
 } from "@/lib/fx";
 import { loadTickSet, setTickIn } from "@/lib/ticks";
+import { TRIP_RECORDS_EVENT } from "@/lib/trip-records";
 import { useOptionalAuth } from "@/lib/contexts/auth-context";
 import { mirrorRecord } from "@/lib/supabase/trip-records";
 import { ReceiptScanButton } from "@/components/ReceiptScanButton";
@@ -108,7 +109,13 @@ export function ExpenseSection({
   // Two coffees at the same price on one day is an ordinary Tuesday, and a
   // warning that cannot be answered is just a permanent smudge on the screen.
   const [keptApart, setKeptApart] = useState<Set<string>>(new Set());
-  useEffect(() => setKeptApart(loadTickSet(DUP_OK_ENTITY, tripId)), [tripId]);
+  useEffect(() => {
+    const reload = () => setKeptApart(loadTickSet(DUP_OK_ENTITY, tripId));
+    reload();
+    // Marks pulled from the cloud, or wiped by sign-out, land while mounted.
+    window.addEventListener(TRIP_RECORDS_EVENT, reload);
+    return () => window.removeEventListener(TRIP_RECORDS_EVENT, reload);
+  }, [tripId]);
 
   function keepApart(key: string) {
     setTickIn(DUP_OK_ENTITY, tripId, key, true);

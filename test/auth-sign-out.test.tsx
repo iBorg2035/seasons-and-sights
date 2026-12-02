@@ -19,6 +19,9 @@ vi.mock("@/lib/supabase/client", () => ({
   getSupabase: async () => ({ auth }),
 }));
 
+const clearLocalUserData = vi.fn(async () => {});
+vi.mock("@/lib/local-user-data", () => ({ clearLocalUserData }));
+
 import { AuthProvider, useAuth } from "@/lib/contexts/auth-context";
 
 async function signOutResult() {
@@ -68,5 +71,30 @@ describe("AuthProvider.signOut", () => {
       .mockResolvedValueOnce({ data: { session: null } })
       .mockResolvedValue({ data: { session: { user: { id: "me" } } } });
     expect(await signOutResult()).toEqual({ error: "network down" });
+  });
+});
+
+describe("a sign-out from elsewhere", () => {
+  // Regression: only this tab's menu cleared the device. Signing out in
+  // another tab, or the session being revoked, left the trips on screen and
+  // in storage for the next person at this browser.
+  it("clears the device on SIGNED_OUT however it was triggered", async () => {
+    clearLocalUserData.mockClear();
+    let listener: ((event: string, session: null) => void) | undefined;
+    auth.onAuthStateChange.mockImplementation(((cb: typeof listener) => {
+      listener = cb;
+      return { data: { subscription: { unsubscribe() {} } } };
+    }) as never);
+    await act(async () => {
+      render(
+        <AuthProvider>
+          <span />
+        </AuthProvider>
+      );
+    });
+    await act(async () => listener!("TOKEN_REFRESHED", null));
+    expect(clearLocalUserData).not.toHaveBeenCalled();
+    await act(async () => listener!("SIGNED_OUT", null));
+    await vi.waitFor(() => expect(clearLocalUserData).toHaveBeenCalledTimes(1));
   });
 });
