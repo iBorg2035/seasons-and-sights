@@ -78,6 +78,13 @@ export interface Expense extends TripRecord {
   note?: string;
   /** Absent when the expense was in USD, which is every pre-existing row. */
   foreign?: ForeignAmount;
+  /**
+   * Splitting: the traveler (travelers.ts id) who paid, and everyone whose
+   * share it was, payer included if they shared it. Both or neither — an
+   * expense that isn't split simply has no say in who owes whom.
+   */
+  paidBy?: string;
+  splitAmong?: string[];
 }
 
 export interface ExpenseDraft {
@@ -87,6 +94,8 @@ export interface ExpenseDraft {
   category: ExpenseCategory;
   note?: string;
   foreign?: ForeignAmount;
+  paidBy?: string;
+  splitAmong?: string[];
 }
 
 /**
@@ -134,6 +143,22 @@ function validForeign(v: unknown): v is ForeignAmount {
   );
 }
 
+/** Longest split kept; more than any trip's traveler list. */
+const MAX_SPLIT = 20;
+
+/** A payer and a non-empty list of distinct sharers, or nothing at all. */
+function validSplit(paidBy: unknown, among: unknown): boolean {
+  const id = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 64;
+  return (
+    id(paidBy) &&
+    Array.isArray(among) &&
+    among.length > 0 &&
+    among.length <= MAX_SPLIT &&
+    among.every(id) &&
+    new Set(among).size === among.length
+  );
+}
+
 /**
  * Degrade a bad `foreign` to nothing rather than dropping the expense.
  *
@@ -143,9 +168,17 @@ function validForeign(v: unknown): v is ForeignAmount {
  * expense is a real one.
  */
 function normalize(e: Expense): Expense {
-  if (e.foreign === undefined || validForeign(e.foreign)) return e;
-  const { foreign: _dropped, ...rest } = e;
-  return rest;
+  let out = e;
+  if (out.foreign !== undefined && !validForeign(out.foreign)) {
+    const { foreign: _dropped, ...rest } = out;
+    out = rest;
+  }
+  // Same rule for a split: a broken one makes the expense unsplit, not gone.
+  if ((out.paidBy !== undefined || out.splitAmong !== undefined) && !validSplit(out.paidBy, out.splitAmong)) {
+    const { paidBy: _p, splitAmong: _s, ...rest } = out;
+    out = rest;
+  }
+  return out;
 }
 
 /** A trip's expenses, newest day first (ties broken by most recently edited). */
@@ -181,6 +214,8 @@ export function saveExpense(
   // All three fields or none — a half-populated foreign amount is refused
   // rather than quietly stored and dropped again on the next read.
   if (draft.foreign !== undefined && !validForeign(draft.foreign)) return null;
+  const split = draft.paidBy !== undefined || draft.splitAmong !== undefined;
+  if (split && !validSplit(draft.paidBy, draft.splitAmong)) return null;
 
   const expense: Expense = {
     id: draft.id || crypto.randomUUID(),
@@ -189,6 +224,7 @@ export function saveExpense(
     category: draft.category,
     note: draft.note?.trim() || undefined,
     foreign: draft.foreign,
+    ...(split ? { paidBy: draft.paidBy, splitAmong: [...draft.splitAmong!] } : {}),
     updatedAt: now,
   };
   return upsertRecord<Expense>(EXPENSE_ENTITY, tripId, expense, now)
