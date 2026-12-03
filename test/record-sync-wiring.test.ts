@@ -78,6 +78,13 @@ describe("every record entity is reconciled on the trip page", () => {
     );
   });
 
+  it("syncs who's on the trip with the expenses that name them", () => {
+    // A split naming people this device never received reads as "someone".
+    expect(read("src/components/TripJournalView.tsx")).toMatch(
+      /for \(const entity of \[[^\]]*TRAVELER_ENTITY[^\]]*\]\)/
+    );
+  });
+
   it("takes held receipt photos with the trip when it's deleted", () => {
     // Not a trip-record, but just as much this trip's data — and a photo of a
     // deleted trip lingering in IndexedDB is a privacy problem, not just a leak.

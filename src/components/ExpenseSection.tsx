@@ -44,6 +44,9 @@ import {
 } from "@/lib/fx";
 import { loadTickSet, setTickIn } from "@/lib/ticks";
 import { TRIP_RECORDS_EVENT } from "@/lib/trip-records";
+import { listTravelers, TRAVELER_ENTITY, type Traveler } from "@/lib/travelers";
+import { isSplit } from "@/lib/settle";
+import { SplitPanel } from "@/components/SplitPanel";
 import { useOptionalAuth } from "@/lib/contexts/auth-context";
 import { mirrorRecord } from "@/lib/supabase/trip-records";
 import { ReceiptScanButton } from "@/components/ReceiptScanButton";
@@ -116,6 +119,49 @@ export function ExpenseSection({
     window.addEventListener(TRIP_RECORDS_EVENT, reload);
     return () => window.removeEventListener(TRIP_RECORDS_EVENT, reload);
   }, [tripId]);
+
+  // Who's on the trip, for splitting. Re-read on record changes: a traveler
+  // added on another device arrives through the same sync as everything else.
+  const [travelers, setTravelers] = useState<Traveler[]>([]);
+  useEffect(() => {
+    const reload = () => setTravelers(listTravelers(tripId));
+    reload();
+    window.addEventListener(TRIP_RECORDS_EVENT, reload);
+    return () => window.removeEventListener(TRIP_RECORDS_EVENT, reload);
+  }, [tripId]);
+  function travelerChanged(id: string) {
+    setTravelers(listTravelers(tripId));
+    if (user) void mirrorRecord(user.id, tripId, TRAVELER_ENTITY, id);
+  }
+  // "" is "not split". The payer carries over to the next expense (the same
+  // person often pays again); who shared it goes back to everyone.
+  const [paidBy, setPaidBy] = useState("");
+  const [splitAmong, setSplitAmong] = useState<string[]>([]);
+  const travelerIds = useMemo(() => travelers.map((t) => t.id), [travelers]);
+  // Someone removed from the list can't stay picked in the form.
+  useEffect(() => {
+    if (paidBy && !travelerIds.includes(paidBy) && !editing) setPaidBy("");
+    setSplitAmong((prev) => prev.filter((id) => travelerIds.includes(id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [travelerIds]);
+  const showSplit = travelers.length >= 2 || (editing != null && isSplit(editing));
+
+  function splitSummary(payer: string, among: string[]): string {
+    const name = (id: string) => travelers.find((t) => t.id === id)?.name ?? "someone";
+    if (among.length === 1 && among[0] !== payer) return `${name(payer)} paid for ${name(among[0])}`;
+    if (among.length === 1) return `${name(payer)}'s own`;
+    return `${name(payer)} paid, split ${among.length} ways`;
+  }
+
+  function choosePayer(id: string) {
+    setPaidBy(id);
+    if (id && splitAmong.length === 0) setSplitAmong(travelerIds);
+  }
+  function toggleSharer(id: string) {
+    setSplitAmong((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : travelerIds.filter((x) => x === id || prev.includes(x))
+    );
+  }
 
   function keepApart(key: string) {
     setTickIn(DUP_OK_ENTITY, tripId, key, true);
@@ -194,6 +240,7 @@ export function ExpenseSection({
 
   function resetForm() {
     setEditing(null);
+    setSplitAmong(paidBy ? travelerIds : []);
     setDuplicateOf(null);
     setAmount("");
     setNote("");
@@ -241,9 +288,16 @@ export function ExpenseSection({
       setError("Pick a day for this expense.");
       return;
     }
-    const draft =
+    // Splitting is checked first: a currency conversion below can save a
+    // trip rate, which shouldn't happen for a form that's then refused.
+    if (paidBy && splitAmong.length === 0) {
+      setError("Pick who shared this expense, or set it to not split.");
+      return;
+    }
+    const money =
       currency === "USD" ? buildUsdDraft() : buildForeignDraft();
-    if (draft === null) return;
+    if (money === null) return;
+    const draft = paidBy ? { ...money, paidBy, splitAmong } : money;
 
     if (!force) {
       const dup = findDuplicate(expenses, { ...draft, id: editingId ?? undefined });
@@ -332,6 +386,10 @@ export function ExpenseSection({
 
   function startEdit(expense: Expense) {
     setEditing(expense);
+    // An edit must say exactly what the row says — including "not split" —
+    // or saving a fixed note would quietly change who owes whom.
+    setPaidBy(isSplit(expense) ? expense.paidBy : "");
+    setSplitAmong(isSplit(expense) ? expense.splitAmong : []);
     setDay(expense.day);
     setCategory(expense.category);
     setNote(expense.note ?? "");
@@ -680,6 +738,50 @@ export function ExpenseSection({
           </div>
         )}
 
+        {showSplit && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <label className="text-xs font-medium text-slate-500" htmlFor="expense-paid-by">
+              Paid by
+            </label>
+            <select
+              id="expense-paid-by"
+              value={paidBy}
+              onChange={(e) => choosePayer(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2 py-1 text-sm text-slate-800"
+            >
+              <option value="">Not split</option>
+              {travelers.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            {paidBy && (
+              <>
+                <span className="text-xs font-medium text-slate-500">split between</span>
+                {travelers.map((t) => {
+                  const on = splitAmong.includes(t.id);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => toggleSharer(t.id)}
+                      className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
+                        on
+                          ? "border-teal-500 bg-teal-50 font-semibold text-teal-800"
+                          : "border-slate-200 text-slate-500 hover:border-slate-300"
+                      }`}
+                    >
+                      {t.name}
+                    </button>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        )}
+
         {duplicateOf && (
           <div
             role="alert"
@@ -714,6 +816,13 @@ export function ExpenseSection({
           </p>
         )}
       </div>
+
+      <SplitPanel
+        tripId={tripId}
+        travelers={travelers}
+        expenses={expenses}
+        onTravelerChanged={travelerChanged}
+      />
 
       {expenses.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
@@ -976,6 +1085,11 @@ export function ExpenseSection({
                   {hasTwin(e) && (
                     <span className="ml-1.5 text-xs text-slate-400">
                       logged {loggedAt(e)}
+                    </span>
+                  )}
+                  {isSplit(e) && (
+                    <span className="ml-1.5 text-xs text-slate-400">
+                      · {splitSummary(e.paidBy, e.splitAmong)}
                     </span>
                   )}
                 </span>
