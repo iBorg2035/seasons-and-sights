@@ -84,6 +84,13 @@ export default function PrivacyPage() {
           in the database, and never kept alongside the expense it creates.
           Only the numbers you review and save are kept.
         </p>
+        <p>
+          Filling in a reservation from a confirmation email sends the text
+          you paste to xAI once, to read the booking details, under the same
+          limited-access rule. The pasted text is not stored on our servers,
+          in the database, or in logs. Only the fields you review and save
+          are kept.
+        </p>
       </Section>
 
       <Section title="Your choices & rights">

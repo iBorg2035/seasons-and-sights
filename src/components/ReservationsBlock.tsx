@@ -12,6 +12,9 @@ import {
 } from "@/lib/reservations";
 import { formatCents, parseAmountToCents } from "@/lib/expenses";
 import type { BookedRange } from "@/lib/saved-trips";
+import { extractBooking, fillFromBooking } from "@/lib/booking-import";
+import { MAX_BOOKING_TEXT } from "@/lib/booking-check";
+import { useOptionalAuth } from "@/lib/contexts/auth-context";
 
 function fmtDay(day?: string): string {
   if (!day) return "—";
@@ -23,9 +26,10 @@ function fmtDay(day?: string): string {
 }
 
 /**
- * What you booked for this stop. Typed in by hand — nothing comes back from
- * Booking.com — so the form stays deliberately forgiving: a confirmation
- * number on its own is a valid reservation.
+ * What you booked for this stop. Typed in, or filled from a pasted
+ * confirmation email — nothing comes back from Booking.com — so the form
+ * stays deliberately forgiving: a confirmation number on its own is a valid
+ * reservation. An import only fills the form; saving is still the traveler's.
  */
 export function ReservationsBlock({
   tripId,
@@ -50,6 +54,15 @@ export function ReservationsBlock({
   const [end, setEnd] = useState("");
   const [amount, setAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Importing from a pasted confirmation email (signed in only: it's read by
+  // the same gated model route as receipts).
+  const auth = useOptionalAuth();
+  const canImport = !!auth?.user;
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [priceNote, setPriceNote] = useState<string | null>(null);
 
   function reset() {
     setEditingId(null);
@@ -61,6 +74,41 @@ export function ReservationsBlock({
     setAmount("");
     setError(null);
     setOpen(false);
+    setPasteOpen(false);
+    setPasteText("");
+    setImportMsg(null);
+    setPriceNote(null);
+  }
+
+  async function importFromPaste() {
+    setImporting(true);
+    setImportMsg(null);
+    try {
+      const result = await extractBooking(pasteText);
+      if ("error" in result) {
+        setImportMsg(result.error);
+        return;
+      }
+      if (!result.found) {
+        setImportMsg("Couldn't find a booking in that — fill it in by hand.");
+        return;
+      }
+      const fill = fillFromBooking(result, tripId);
+      // Only what was found replaces what's there: a field the email didn't
+      // mention keeps whatever was already typed.
+      if (fill.kind) setKind(fill.kind);
+      if (fill.provider) setProvider(fill.provider);
+      if (fill.reference) setReference(fill.reference);
+      if (fill.start) setStart(fill.start);
+      if (fill.end) setEnd(fill.end);
+      if (fill.amountUsd) setAmount(fill.amountUsd);
+      setPriceNote(fill.priceNote ?? null);
+      setPasteOpen(false);
+      setPasteText("");
+      setImportMsg("Filled in from the email — check it, then save.");
+    } finally {
+      setImporting(false);
+    }
   }
 
   function submit() {
@@ -215,6 +263,63 @@ export function ReservationsBlock({
 
       {open && (
         <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          {canImport && !editingId && (
+            <div>
+              {!pasteOpen ? (
+                <button
+                  type="button"
+                  onClick={() => setPasteOpen(true)}
+                  className="text-xs font-medium text-teal-700 hover:underline"
+                >
+                  📋 Fill in from a confirmation email
+                </button>
+              ) : (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-600">
+                    <span className="block">Paste the confirmation email</span>
+                    <textarea
+                      value={pasteText}
+                      onChange={(e) => setPasteText(e.target.value)}
+                      maxLength={MAX_BOOKING_TEXT}
+                      rows={5}
+                      aria-label="Confirmation email text"
+                      placeholder="Open the email, select all, copy, and paste it here."
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={importFromPaste}
+                      disabled={importing || pasteText.trim().length === 0}
+                      className="rounded-lg bg-teal-700 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-50"
+                    >
+                      {importing ? "Reading…" : "Read it"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPasteOpen(false);
+                        setPasteText("");
+                      }}
+                      className="text-xs font-medium text-slate-600 hover:underline"
+                    >
+                      Never mind
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    The text is sent to our AI provider once to read it, and
+                    isn&apos;t stored. Only what you save is kept.
+                  </p>
+                </div>
+              )}
+              {importMsg && (
+                <p role="status" className="mt-1 text-xs text-slate-600">
+                  {importMsg}
+                </p>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-xs font-medium text-slate-600">
               <span className="block">Type</span>
@@ -302,6 +407,9 @@ export function ReservationsBlock({
               Cancel
             </button>
           </div>
+          {priceNote && (
+            <p className="text-xs text-amber-800">{priceNote}</p>
+          )}
           {error && (
             <p role="alert" className="text-sm text-rose-700">
               {error}

@@ -13,7 +13,8 @@ import { MAX_AMOUNT_CENTS } from "@/lib/expenses";
  * Nothing arrives here automatically and nothing can: clicking through to
  * Booking.com opens an affiliate link in a new tab, and there is no callback
  * and no consumer API that would let this app read someone's reservations.
- * So this is manual entry — which is still worth having, because it's the only
+ * So this is manual entry (or a pasted confirmation email, read into the same
+ * form — see booking-import.ts) — which is still worth having, because it's the only
  * place the app learns the real cost of a stay, the confirmation you'll want
  * offline at a check-in desk, and a flight number.
  */
