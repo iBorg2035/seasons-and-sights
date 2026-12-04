@@ -78,6 +78,12 @@ describe("every record entity is reconciled on the trip page", () => {
     );
   });
 
+  it("reconciles day plans and the bookings shown beside them on the Days page", () => {
+    expect(read("src/components/TripDaysView.tsx")).toMatch(
+      /for \(const entity of \[PLAN_ENTITY, RESERVATION_ENTITY\]\)/
+    );
+  });
+
   it("takes held receipt photos with the trip when it's deleted", () => {
     // Not a trip-record, but just as much this trip's data — and a photo of a
     // deleted trip lingering in IndexedDB is a privacy problem, not just a leak.
