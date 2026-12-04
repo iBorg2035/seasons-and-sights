@@ -6,6 +6,7 @@ import { loadTicks } from "@/lib/checklist-progress";
 import { loadPacked } from "@/lib/packing-progress";
 import { loadRates } from "@/lib/fx";
 import { listTravelers, type Traveler } from "@/lib/travelers";
+import { listPlan, type PlanItem } from "@/lib/day-plan";
 
 /**
  * Everything this device holds for the user, in one file.
@@ -32,6 +33,8 @@ export interface ExportPayload {
   rates: Record<string, Partial<Record<string, number>>>;
   /** Who's on each trip — the names behind an expense's paidBy/splitAmong. */
   travelers: Record<string, Traveler[]>;
+  /** Day-by-day plans, by trip id. */
+  plan: Record<string, PlanItem[]>;
 }
 
 export const EXPORT_FILENAME = "seasons-and-sights-data.json";
@@ -74,6 +77,7 @@ export function buildExportPayload(now: Date = new Date()): ExportPayload {
   const packing: Record<string, string[]> = {};
   const rates: Record<string, Partial<Record<string, number>>> = {};
   const travelers: Record<string, Traveler[]> = {};
+  const plan: Record<string, PlanItem[]> = {};
 
   for (const trip of trips) {
     const entries = listEntries(trip.id);
@@ -90,6 +94,8 @@ export function buildExportPayload(now: Date = new Date()): ExportPayload {
     if (Object.keys(tripRates).length) rates[trip.id] = tripRates;
     const people = listTravelers(trip.id);
     if (people.length) travelers[trip.id] = people;
+    const planned = listPlan(trip.id);
+    if (planned.length) plan[trip.id] = planned;
   }
 
   return {
@@ -102,5 +108,6 @@ export function buildExportPayload(now: Date = new Date()): ExportPayload {
     packing,
     rates,
     travelers,
+    plan,
   };
 }
