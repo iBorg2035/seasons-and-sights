@@ -699,6 +699,12 @@ export function TripView({
           {/* A route, not a scroll-spy section — the journal has its own page
               because it grows without bound as a trip goes on. */}
           <Link
+            href={`/trips/${tripId}/days`}
+            className="-mb-px border-b-2 border-transparent px-3 py-2 text-sm font-medium text-slate-500 transition hover:border-slate-300 hover:text-slate-800"
+          >
+            Days →
+          </Link>
+          <Link
             href={`/trips/${tripId}/journal`}
             className="-mb-px border-b-2 border-transparent px-3 py-2 text-sm font-medium text-slate-500 transition hover:border-slate-300 hover:text-slate-800"
           >
