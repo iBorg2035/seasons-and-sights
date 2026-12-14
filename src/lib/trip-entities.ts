@@ -5,6 +5,7 @@ import { CHECKLIST_ENTITY } from "@/lib/checklist-progress";
 import { PACKING_ENTITY } from "@/lib/packing-progress";
 import { FX_ENTITY } from "@/lib/fx";
 import { TRAVELER_ENTITY } from "@/lib/travelers";
+import { PLAN_ENTITY } from "@/lib/day-plan";
 
 /**
  * Every per-trip record entity, in one place.
@@ -30,4 +31,5 @@ export const ALL_TRIP_ENTITIES = [
   PACKING_ENTITY,
   FX_ENTITY,
   TRAVELER_ENTITY,
+  PLAN_ENTITY,
 ] as const;
