@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   KIND_META,
   RESERVATION_KINDS,
@@ -12,6 +12,9 @@ import {
 } from "@/lib/reservations";
 import { formatCents, parseAmountToCents } from "@/lib/expenses";
 import type { BookedRange } from "@/lib/saved-trips";
+import { extractBooking, fillFromBooking } from "@/lib/booking-import";
+import { MAX_BOOKING_TEXT } from "@/lib/booking-check";
+import { useOptionalAuth } from "@/lib/contexts/auth-context";
 
 function fmtDay(day?: string): string {
   if (!day) return "—";
@@ -23,9 +26,10 @@ function fmtDay(day?: string): string {
 }
 
 /**
- * What you booked for this stop. Typed in by hand — nothing comes back from
- * Booking.com — so the form stays deliberately forgiving: a confirmation
- * number on its own is a valid reservation.
+ * What you booked for this stop. Typed in, or filled from a pasted
+ * confirmation email — nothing comes back from Booking.com — so the form
+ * stays deliberately forgiving: a confirmation number on its own is a valid
+ * reservation. An import only fills the form; saving is still the traveler's.
  */
 export function ReservationsBlock({
   tripId,
@@ -50,8 +54,28 @@ export function ReservationsBlock({
   const [end, setEnd] = useState("");
   const [amount, setAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Importing from a pasted confirmation email (signed in only: it's read by
+  // the same gated model route as receipts).
+  const auth = useOptionalAuth();
+  const canImport = !!auth?.user;
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [priceNote, setPriceNote] = useState<string | null>(null);
+  // Which import is the live one. A reading arriving after the form moved on
+  // (cancelled, or switched to editing another reservation) belongs to a form
+  // that's gone and must not be poured into the one that's open now.
+  const importSeq = useRef(0);
+  function dropImport() {
+    importSeq.current++;
+    setImporting(false);
+    setImportMsg(null);
+    setPriceNote(null);
+  }
 
   function reset() {
+    dropImport();
     setEditingId(null);
     setKind("stay");
     setProvider("");
@@ -61,6 +85,49 @@ export function ReservationsBlock({
     setAmount("");
     setError(null);
     setOpen(false);
+    setPasteOpen(false);
+    setPasteText("");
+  }
+
+  async function importFromPaste() {
+    const seq = ++importSeq.current;
+    setImporting(true);
+    setImportMsg(null);
+    try {
+      const result = await extractBooking(pasteText);
+      if (seq !== importSeq.current) return;
+      if ("error" in result) {
+        setImportMsg(result.error);
+        return;
+      }
+      if (!result.found) {
+        setImportMsg("Couldn't find a booking in that — fill it in by hand.");
+        return;
+      }
+      const fill = fillFromBooking(result, tripId);
+      // A name or code the email didn't give keeps whatever was typed. But
+      // dates and price come as a set: a check-out or an amount left over
+      // from before would describe some other booking, so once the email
+      // gives a date (or a price), the rest of that set is replaced too —
+      // blank where the email had nothing usable.
+      const nextKind = fill.kind ?? kind;
+      if (fill.kind) setKind(fill.kind);
+      if (fill.provider) setProvider(fill.provider);
+      if (fill.reference) setReference(fill.reference);
+      if (fill.start) {
+        setStart(fill.start);
+        setEnd(nextKind === "stay" ? (fill.end ?? "") : "");
+      } else if (fill.end && nextKind === "stay") {
+        setEnd(fill.end);
+      }
+      if (fill.hasPrice) setAmount(fill.amountUsd ?? "");
+      setPriceNote(fill.priceNote ?? null);
+      setPasteOpen(false);
+      setPasteText("");
+      setImportMsg("Filled in from the email — check it, then save.");
+    } finally {
+      if (seq === importSeq.current) setImporting(false);
+    }
   }
 
   function submit() {
@@ -83,7 +150,9 @@ export function ReservationsBlock({
       provider,
       reference,
       start: start || undefined,
-      end: end || undefined,
+      // The check-out field shows only for a stay; switching kind hides it
+      // but keeps what was typed, which mustn't be saved unseen.
+      end: (kind === "stay" && end) || undefined,
       amountCents,
     });
     if (!saved) {
@@ -100,6 +169,9 @@ export function ReservationsBlock({
   }
 
   function startEdit(r: Reservation) {
+    dropImport();
+    setPasteOpen(false);
+    setPasteText("");
     setEditingId(r.id);
     setKind(r.kind);
     setProvider(r.provider ?? "");
@@ -215,6 +287,64 @@ export function ReservationsBlock({
 
       {open && (
         <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          {canImport && !editingId && (
+            <div>
+              {!pasteOpen ? (
+                <button
+                  type="button"
+                  onClick={() => setPasteOpen(true)}
+                  className="text-xs font-medium text-teal-700 hover:underline"
+                >
+                  📋 Fill in from a confirmation email
+                </button>
+              ) : (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-600">
+                    <span className="block">Paste the confirmation email</span>
+                    <textarea
+                      value={pasteText}
+                      onChange={(e) => setPasteText(e.target.value)}
+                      maxLength={MAX_BOOKING_TEXT}
+                      rows={5}
+                      aria-label="Confirmation email text"
+                      placeholder="Open the email, select all, copy, and paste it here."
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={importFromPaste}
+                      disabled={importing || pasteText.trim().length === 0}
+                      className="rounded-lg bg-teal-700 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-50"
+                    >
+                      {importing ? "Reading…" : "Read it"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dropImport();
+                        setPasteOpen(false);
+                        setPasteText("");
+                      }}
+                      className="text-xs font-medium text-slate-600 hover:underline"
+                    >
+                      Never mind
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    The text is sent to our AI provider once to read it, and
+                    isn&apos;t stored. Only what you save is kept.
+                  </p>
+                </div>
+              )}
+              {importMsg && (
+                <p role="status" className="mt-1 text-xs text-slate-600">
+                  {importMsg}
+                </p>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-xs font-medium text-slate-600">
               <span className="block">Type</span>
@@ -281,7 +411,11 @@ export function ReservationsBlock({
               <input
                 inputMode="decimal"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  setAmount(e.target.value);
+                  // The note described the imported figure, not this one.
+                  setPriceNote(null);
+                }}
                 placeholder="optional"
                 aria-label="Amount paid in USD"
                 className="mt-1 w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
@@ -302,6 +436,9 @@ export function ReservationsBlock({
               Cancel
             </button>
           </div>
+          {priceNote && (
+            <p className="text-xs text-amber-800">{priceNote}</p>
+          )}
           {error && (
             <p role="alert" className="text-sm text-rose-700">
               {error}
