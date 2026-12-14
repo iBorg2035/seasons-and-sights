@@ -5,6 +5,8 @@ import {
   addTraveler,
   MAX_TRAVELER_NAME,
   removeTraveler,
+  restoreTraveler,
+  travelerLabel,
   type Traveler,
 } from "@/lib/travelers";
 import { balances, isSplit, settleUp, usesOf, type Splittable } from "@/lib/settle";
@@ -18,12 +20,13 @@ import { formatCents } from "@/lib/expenses";
  */
 export function SplitPanel({
   tripId,
-  travelers,
+  everyone,
   expenses,
   onTravelerChanged,
 }: {
   tripId: string;
-  travelers: Traveler[];
+  /** Everyone ever on the trip, removed people included (for their names). */
+  everyone: Traveler[];
   expenses: Splittable[];
   /** Called with the changed traveler's id, so the caller can mirror it. */
   onTravelerChanged: (id: string) => void;
@@ -31,11 +34,17 @@ export function SplitPanel({
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const nameOf = useMemo(() => {
-    const m = new Map(travelers.map((t) => [t.id, t.name]));
-    // A synced expense can name someone this device hasn't received yet.
-    return (id: string) => m.get(id) ?? "Someone not on this device yet";
-  }, [travelers]);
+  const travelers = useMemo(() => everyone.filter((t) => !t.removedAt), [everyone]);
+  // Removed, but an expense still names them — usually one logged offline on
+  // another phone before the removal reached it. Their share is still owed.
+  const removedButNamed = useMemo(
+    () =>
+      everyone
+        .filter((t) => t.removedAt)
+        .map((t) => ({ t, uses: usesOf(t.id, expenses) }))
+        .filter((x) => x.uses > 0),
+    [everyone, expenses]
+  );
 
   const splitCount = expenses.filter(isSplit).length;
   const transfers = useMemo(() => settleUp(balances(expenses)), [expenses]);
@@ -49,6 +58,16 @@ export function SplitPanel({
     setName("");
     setError(null);
     onTravelerChanged(r.traveler.id);
+  }
+
+  function restore(t: Traveler) {
+    const r = restoreTraveler(tripId, t.id);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setError(null);
+    onTravelerChanged(t.id);
   }
 
   function remove(t: Traveler) {
@@ -111,6 +130,19 @@ export function SplitPanel({
           </button>
         </li>
       </ul>
+      {removedButNamed.map(({ t, uses }) => (
+        <p key={t.id} className="mt-2 text-sm text-amber-900">
+          {t.name} was removed, but {uses} expense{uses === 1 ? " still names" : "s still name"}{" "}
+          them.{" "}
+          <button
+            type="button"
+            onClick={() => restore(t)}
+            className="font-medium underline underline-offset-2 hover:text-amber-700"
+          >
+            Add {t.name} back
+          </button>
+        </p>
+      ))}
       {error && (
         <p role="alert" className="mt-1 text-sm text-rose-700">
           {error}
@@ -128,8 +160,8 @@ export function SplitPanel({
             <ul className="mt-1 space-y-0.5" aria-label="Who owes whom">
               {transfers.map((t) => (
                 <li key={`${t.from}>${t.to}`} className="text-sm text-slate-800">
-                  <span className="font-medium">{nameOf(t.from)}</span> pays{" "}
-                  <span className="font-medium">{nameOf(t.to)}</span>{" "}
+                  <span className="font-medium">{travelerLabel(t.from, everyone)}</span> pays{" "}
+                  <span className="font-medium">{travelerLabel(t.to, everyone)}</span>{" "}
                   <span className="font-semibold">{formatCents(t.cents)}</span>
                 </li>
               ))}

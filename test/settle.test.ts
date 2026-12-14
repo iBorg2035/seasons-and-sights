@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from "vitest";
 import { balances, settleUp, shares, usesOf } from "@/lib/settle";
-import { addTraveler, listTravelers, removeTraveler, MAX_TRAVELERS } from "@/lib/travelers";
+import {
+  addTraveler,
+  listAllTravelers,
+  listTravelers,
+  removeTraveler,
+  restoreTraveler,
+  travelerLabel,
+  MAX_TRAVELERS,
+  UNKNOWN_TRAVELER,
+} from "@/lib/travelers";
 import { listExpenses, saveExpense, EXPENSE_ENTITY } from "@/lib/expenses";
 import { recordsKey } from "@/lib/trip-records";
 
@@ -122,6 +131,28 @@ describe("travelers", () => {
     });
     expect(removeTraveler("t1", r.traveler.id, 0)).toEqual({ ok: true });
     expect(listTravelers("t1")).toEqual([]);
+  });
+
+  it("keep their name when removed, and come back as the same person", () => {
+    const r = addTraveler("t1", "Cy", 1);
+    if (!r.ok) throw new Error();
+    removeTraveler("t1", r.traveler.id, 0, 2);
+    expect(listTravelers("t1")).toEqual([]);
+    expect(travelerLabel(r.traveler.id, listAllTravelers("t1"))).toBe("Cy (removed)");
+    // Typing the name again restores them rather than making a stranger.
+    const again = addTraveler("t1", "cy", 3);
+    expect(again.ok && again.traveler.id).toBe(r.traveler.id);
+    expect(travelerLabel(r.traveler.id, listAllTravelers("t1"))).toBe("Cy");
+    expect(travelerLabel("nobody", listAllTravelers("t1"))).toBe(UNKNOWN_TRAVELER);
+  });
+
+  it("don't count removed people towards the limit", () => {
+    for (let i = 0; i < MAX_TRAVELERS; i++) addTraveler("t1", `P${i}`);
+    const [first] = listTravelers("t1");
+    removeTraveler("t1", first.id, 0);
+    expect(addTraveler("t1", "New").ok).toBe(true);
+    // Full again: the removed person can't come back over the limit.
+    expect(restoreTraveler("t1", first.id).ok).toBe(false);
   });
 });
 

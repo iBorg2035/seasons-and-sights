@@ -4,7 +4,7 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ExpenseSection } from "@/components/ExpenseSection";
 import { listExpenses, saveExpense } from "@/lib/expenses";
-import { addTraveler, listTravelers } from "@/lib/travelers";
+import { addTraveler, listTravelers, removeTraveler } from "@/lib/travelers";
 
 /**
  * Splitting as a traveler uses it: add who's on the trip, log who paid, read
@@ -162,5 +162,110 @@ describe("splitting costs", () => {
       window.dispatchEvent(new Event("seasons-trip-records-change"));
     });
     expect(screen.getByLabelText("Paid by")).toBeTruthy();
+  });
+
+  // Regression: finishing an edit left that row's payer picked, so the next
+  // expense was split without anyone choosing to split it.
+  it("goes back to the earlier payer choice after editing a split expense", () => {
+    const a = addTraveler("t1", "Ana");
+    const b = addTraveler("t1", "Ben");
+    if (!a.ok || !b.ok) throw new Error();
+    saveExpense("t1", {
+      day: "2027-03-12", amountCents: 6000, category: "food", note: "Dinner",
+      paidBy: b.traveler.id, splitAmong: [a.traveler.id, b.traveler.id],
+    });
+    render(<Harness />);
+    expect((screen.getByLabelText("Paid by") as HTMLSelectElement).value).toBe("");
+    for (const finish of ["Cancel", "Save changes"]) {
+      fireEvent.click(screen.getByRole("button", { name: /^Edit \$60\.00/ }));
+      expect((screen.getByLabelText("Paid by") as HTMLSelectElement).value).toBe(b.traveler.id);
+      fireEvent.click(screen.getByRole("button", { name: finish }));
+      expect((screen.getByLabelText("Paid by") as HTMLSelectElement).value).toBe("");
+    }
+    logExpense("4", "Coffee");
+    const coffee = listExpenses("t1").find((e) => e.note === "Coffee");
+    expect(coffee?.paidBy).toBeUndefined();
+  });
+
+  it("keeps a payer picked for new expenses through an edit", () => {
+    const a = addTraveler("t1", "Ana");
+    addTraveler("t1", "Ben");
+    if (!a.ok) throw new Error();
+    saveExpense("t1", { day: "2027-03-11", amountCents: 500, category: "food", note: "Coffee" });
+    render(<Harness />);
+    fireEvent.change(screen.getByLabelText("Paid by"), { target: { value: a.traveler.id } });
+    fireEvent.click(screen.getByRole("button", { name: /^Edit \$5\.00/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("Paid by") as HTMLSelectElement).value).toBe(a.traveler.id);
+  });
+
+  // Regression: with the controls hidden, a payer still picked kept splitting
+  // every new expense.
+  it("stops splitting new expenses when fewer than two people are left", () => {
+    render(<Harness />);
+    addPerson("Ana");
+    addPerson("Ben");
+    const [ana] = listTravelers("t1");
+    fireEvent.change(screen.getByLabelText("Paid by"), { target: { value: ana.id } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Ben" }));
+    expect(screen.queryByLabelText("Paid by")).toBeNull();
+    logExpense("12", "Lunch");
+    expect(listExpenses("t1")[0].paidBy).toBeUndefined();
+    // And Ana can still be removed — nothing names her.
+    fireEvent.click(screen.getByRole("button", { name: "Remove Ana" }));
+    expect(listTravelers("t1")).toEqual([]);
+  });
+
+  // Regression: someone this device hadn't received was dropped from a split
+  // being edited — by a sync landing mid-edit, or by toggling anyone else —
+  // moving their share onto the others.
+  it("keeps people this device doesn't know in a split being edited", () => {
+    const a = addTraveler("t1", "Ana");
+    const b = addTraveler("t1", "Ben");
+    if (!a.ok || !b.ok) throw new Error();
+    saveExpense("t1", {
+      day: "2027-03-12", amountCents: 9000, category: "food", note: "Dinner",
+      paidBy: a.traveler.id, splitAmong: [a.traveler.id, b.traveler.id, "cy-from-the-phone"],
+    });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: /^Edit \$90\.00/ }));
+    const unknown = screen.getByRole("button", { name: /not synced to this device yet/, pressed: true });
+    expect(unknown).toBeTruthy();
+    act(() => {
+      window.dispatchEvent(new Event("seasons-trip-records-change")); // a sync write
+    });
+    fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: "Dinner at Luis'" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(listExpenses("t1")[0].splitAmong).toEqual([
+      a.traveler.id, b.traveler.id, "cy-from-the-phone",
+    ]);
+
+    // Taken off only on purpose.
+    fireEvent.click(screen.getByRole("button", { name: /^Edit \$90\.00/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Ben", pressed: true }));
+    expect(screen.getByRole("button", { name: /not synced/, pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /not synced/, pressed: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(listExpenses("t1")[0].splitAmong).toEqual([a.traveler.id]);
+  });
+
+  // Regression: removed on one phone while the other logged a dinner naming
+  // them offline, they came back as a stranger nobody could fix.
+  it("names a removed traveler an expense still uses, and can add them back", () => {
+    const a = addTraveler("t1", "Ana");
+    const c = addTraveler("t1", "Cy");
+    addTraveler("t1", "Ben");
+    if (!a.ok || !c.ok) throw new Error();
+    expect(removeTraveler("t1", c.traveler.id, 0)).toEqual({ ok: true });
+    // The other phone's dinner arrives.
+    saveExpense("t1", {
+      day: "2027-03-12", amountCents: 4000, category: "food", note: "Dinner",
+      paidBy: a.traveler.id, splitAmong: [a.traveler.id, c.traveler.id],
+    });
+    render(<Harness />);
+    expect(screen.getByLabelText("Who owes whom").textContent).toBe("Cy (removed) pays Ana $20.00");
+    fireEvent.click(screen.getByRole("button", { name: "Add Cy back" }));
+    expect(listTravelers("t1").map((t) => t.id)).toContain(c.traveler.id);
+    expect(screen.getByLabelText("Who owes whom").textContent).toBe("Cy pays Ana $20.00");
   });
 });

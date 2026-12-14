@@ -78,10 +78,11 @@ describe("every record entity is reconciled on the trip page", () => {
     );
   });
 
-  it("syncs who's on the trip with the expenses that name them", () => {
-    // A split naming people this device never received reads as "someone".
+  it("syncs who's on the trip before the expenses that name them", () => {
+    // Otherwise a fresh device shows a split between people it hasn't heard
+    // of yet, until the traveler sync catches up.
     expect(read("src/components/TripJournalView.tsx")).toMatch(
-      /for \(const entity of \[[^\]]*TRAVELER_ENTITY[^\]]*\]\)/
+      /for \(const entity of \[[^\]]*TRAVELER_ENTITY[^\]]*EXPENSE_ENTITY[^\]]*\]\)/
     );
   });
 

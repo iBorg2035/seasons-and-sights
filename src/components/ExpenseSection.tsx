@@ -44,7 +44,12 @@ import {
 } from "@/lib/fx";
 import { loadTickSet, setTickIn } from "@/lib/ticks";
 import { TRIP_RECORDS_EVENT } from "@/lib/trip-records";
-import { listTravelers, TRAVELER_ENTITY, type Traveler } from "@/lib/travelers";
+import {
+  listAllTravelers,
+  TRAVELER_ENTITY,
+  travelerLabel,
+  type Traveler,
+} from "@/lib/travelers";
 import { isSplit } from "@/lib/settle";
 import { SplitPanel } from "@/components/SplitPanel";
 import { useOptionalAuth } from "@/lib/contexts/auth-context";
@@ -120,34 +125,57 @@ export function ExpenseSection({
     return () => window.removeEventListener(TRIP_RECORDS_EVENT, reload);
   }, [tripId]);
 
-  // Who's on the trip, for splitting. Re-read on record changes: a traveler
-  // added on another device arrives through the same sync as everything else.
-  const [travelers, setTravelers] = useState<Traveler[]>([]);
+  // Who's on the trip, for splitting — removed people too, because an
+  // expense can still name them. Re-read on record changes: a traveler added
+  // on another device arrives through the same sync as everything else.
+  const [everyone, setEveryone] = useState<Traveler[]>([]);
   useEffect(() => {
-    const reload = () => setTravelers(listTravelers(tripId));
+    const reload = () => setEveryone(listAllTravelers(tripId));
     reload();
     window.addEventListener(TRIP_RECORDS_EVENT, reload);
     return () => window.removeEventListener(TRIP_RECORDS_EVENT, reload);
   }, [tripId]);
+  const travelers = useMemo(() => everyone.filter((t) => !t.removedAt), [everyone]);
   function travelerChanged(id: string) {
-    setTravelers(listTravelers(tripId));
+    setEveryone(listAllTravelers(tripId));
     if (user) void mirrorRecord(user.id, tripId, TRAVELER_ENTITY, id);
   }
   // "" is "not split". The payer carries over to the next expense (the same
   // person often pays again); who shared it goes back to everyone.
   const [paidBy, setPaidBy] = useState("");
   const [splitAmong, setSplitAmong] = useState<string[]>([]);
+  // The payer picked for new expenses, put aside while a row is edited — the
+  // edit loads that row's payer, and finishing it mustn't leave the next
+  // coffee split because the last dinner was.
+  const newEntryPayer = useRef("");
   const travelerIds = useMemo(() => travelers.map((t) => t.id), [travelers]);
-  // Someone removed from the list can't stay picked in the form.
+  const showSplit = travelers.length >= 2 || (editing != null && isSplit(editing));
+  // Keep the new-expense form in step with the list. Not during an edit: the
+  // row must save exactly as it says, including people this device hasn't
+  // received yet — and this runs on every sync write, not just on removals.
   useEffect(() => {
-    if (paidBy && !travelerIds.includes(paidBy) && !editing) setPaidBy("");
+    if (editing) return;
+    if (!travelerIds.includes(paidBy) || travelerIds.length < 2) {
+      setPaidBy("");
+      setSplitAmong([]);
+      return;
+    }
     setSplitAmong((prev) => prev.filter((id) => travelerIds.includes(id)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [travelerIds]);
-  const showSplit = travelers.length >= 2 || (editing != null && isSplit(editing));
+
+  // People the row being edited names who aren't on this device's list —
+  // shown, so they can be seen and taken off, rather than silently kept or
+  // silently dropped.
+  const extraIds = useMemo(() => {
+    const named = editing && isSplit(editing) ? [editing.paidBy, ...editing.splitAmong] : [];
+    return [...new Set([...named, paidBy, ...splitAmong])].filter(
+      (id) => id && !travelerIds.includes(id)
+    );
+  }, [editing, paidBy, splitAmong, travelerIds]);
 
   function splitSummary(payer: string, among: string[]): string {
-    const name = (id: string) => travelers.find((t) => t.id === id)?.name ?? "someone";
+    const name = (id: string) => travelerLabel(id, everyone);
     if (among.length === 1 && among[0] !== payer) return `${name(payer)} paid for ${name(among[0])}`;
     if (among.length === 1) return `${name(payer)}'s own`;
     return `${name(payer)} paid, split ${among.length} ways`;
@@ -158,9 +186,10 @@ export function ExpenseSection({
     if (id && splitAmong.length === 0) setSplitAmong(travelerIds);
   }
   function toggleSharer(id: string) {
-    setSplitAmong((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : travelerIds.filter((x) => x === id || prev.includes(x))
-    );
+    setSplitAmong((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      return [...travelerIds, ...extraIds].filter((x) => x === id || prev.includes(x));
+    });
   }
 
   function keepApart(key: string) {
@@ -239,8 +268,13 @@ export function ExpenseSection({
   })();
 
   function resetForm() {
+    // After an edit, back to the payer that was picked before it; after a new
+    // expense, the same payer again — either way only someone still listed.
+    const wanted = editing ? newEntryPayer.current : paidBy;
+    const payer = travelerIds.length >= 2 && travelerIds.includes(wanted) ? wanted : "";
     setEditing(null);
-    setSplitAmong(paidBy ? travelerIds : []);
+    setPaidBy(payer);
+    setSplitAmong(payer ? travelerIds : []);
     setDuplicateOf(null);
     setAmount("");
     setNote("");
@@ -290,14 +324,17 @@ export function ExpenseSection({
     }
     // Splitting is checked first: a currency conversion below can save a
     // trip rate, which shouldn't happen for a form that's then refused.
-    if (paidBy && splitAmong.length === 0) {
+    // Only what's on screen is saved: a payer left picked behind hidden
+    // controls must not split an expense nobody saw being split.
+    const splitting = showSplit && paidBy !== "";
+    if (splitting && splitAmong.length === 0) {
       setError("Pick who shared this expense, or set it to not split.");
       return;
     }
     const money =
       currency === "USD" ? buildUsdDraft() : buildForeignDraft();
     if (money === null) return;
-    const draft = paidBy ? { ...money, paidBy, splitAmong } : money;
+    const draft = splitting ? { ...money, paidBy, splitAmong } : money;
 
     if (!force) {
       const dup = findDuplicate(expenses, { ...draft, id: editingId ?? undefined });
@@ -385,6 +422,7 @@ export function ExpenseSection({
   }
 
   function startEdit(expense: Expense) {
+    if (!editing) newEntryPayer.current = paidBy;
     setEditing(expense);
     // An edit must say exactly what the row says — including "not split" —
     // or saving a fixed note would quietly change who owes whom.
@@ -755,25 +793,30 @@ export function ExpenseSection({
                   {t.name}
                 </option>
               ))}
+              {extraIds.map((id) => (
+                <option key={id} value={id}>
+                  {travelerLabel(id, everyone)}
+                </option>
+              ))}
             </select>
             {paidBy && (
               <>
                 <span className="text-xs font-medium text-slate-500">split between</span>
-                {travelers.map((t) => {
-                  const on = splitAmong.includes(t.id);
+                {[...travelerIds, ...extraIds].map((id) => {
+                  const on = splitAmong.includes(id);
                   return (
                     <button
-                      key={t.id}
+                      key={id}
                       type="button"
                       aria-pressed={on}
-                      onClick={() => toggleSharer(t.id)}
+                      onClick={() => toggleSharer(id)}
                       className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
                         on
                           ? "border-teal-500 bg-teal-50 font-semibold text-teal-800"
                           : "border-slate-200 text-slate-500 hover:border-slate-300"
                       }`}
                     >
-                      {t.name}
+                      {travelerLabel(id, everyone)}
                     </button>
                   );
                 })}
@@ -819,7 +862,7 @@ export function ExpenseSection({
 
       <SplitPanel
         tripId={tripId}
-        travelers={travelers}
+        everyone={everyone}
         expenses={expenses}
         onTravelerChanged={travelerChanged}
       />

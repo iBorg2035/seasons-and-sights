@@ -92,8 +92,10 @@ export function TripJournalView({ tripId }: { tripId: string }) {
       // FX rates ride along: a rate confirmed on the phone should not have
       // to be re-entered on the laptop. So do "these look-alikes are really
       // separate" marks — they were uploaded but never pulled back down, so
-      // the warning came back on every other device.
-      for (const entity of [JOURNAL_ENTITY, EXPENSE_ENTITY, FX_ENTITY, DUP_OK_ENTITY, TRAVELER_ENTITY]) {
+      // the warning came back on every other device. Travelers come before
+      // the expenses that name them, so a fresh device never shows a split
+      // between people it hasn't heard of yet.
+      for (const entity of [JOURNAL_ENTITY, TRAVELER_ENTITY, EXPENSE_ENTITY, FX_ENTITY, DUP_OK_ENTITY]) {
         await syncRecords(userId, tripId, entity);
         if (cancelled) return;
       }
