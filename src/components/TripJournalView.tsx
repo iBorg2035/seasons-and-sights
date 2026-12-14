@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/contexts/auth-context";
 import { JOURNAL_ENTITY } from "@/lib/journal";
 import { DUP_OK_ENTITY, EXPENSE_ENTITY } from "@/lib/expenses";
 import { FX_ENTITY } from "@/lib/fx";
+import { TRAVELER_ENTITY } from "@/lib/travelers";
 import { mirrorRecord, syncRecords } from "@/lib/supabase/trip-records";
 import { useDocumentTitle } from "@/lib/use-document-title";
 
@@ -91,8 +92,10 @@ export function TripJournalView({ tripId }: { tripId: string }) {
       // FX rates ride along: a rate confirmed on the phone should not have
       // to be re-entered on the laptop. So do "these look-alikes are really
       // separate" marks — they were uploaded but never pulled back down, so
-      // the warning came back on every other device.
-      for (const entity of [JOURNAL_ENTITY, EXPENSE_ENTITY, FX_ENTITY, DUP_OK_ENTITY]) {
+      // the warning came back on every other device. Travelers come before
+      // the expenses that name them, so a fresh device never shows a split
+      // between people it hasn't heard of yet.
+      for (const entity of [JOURNAL_ENTITY, TRAVELER_ENTITY, EXPENSE_ENTITY, FX_ENTITY, DUP_OK_ENTITY]) {
         await syncRecords(userId, tripId, entity);
         if (cancelled) return;
       }

@@ -78,6 +78,14 @@ describe("every record entity is reconciled on the trip page", () => {
     );
   });
 
+  it("syncs who's on the trip before the expenses that name them", () => {
+    // Otherwise a fresh device shows a split between people it hasn't heard
+    // of yet, until the traveler sync catches up.
+    expect(read("src/components/TripJournalView.tsx")).toMatch(
+      /for \(const entity of \[[^\]]*TRAVELER_ENTITY[^\]]*EXPENSE_ENTITY[^\]]*\]\)/
+    );
+  });
+
   it("takes held receipt photos with the trip when it's deleted", () => {
     // Not a trip-record, but just as much this trip's data — and a photo of a
     // deleted trip lingering in IndexedDB is a privacy problem, not just a leak.

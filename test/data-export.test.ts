@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { addTraveler } from "@/lib/travelers";
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import {
   buildExportPayload,
@@ -99,6 +100,12 @@ describe("buildExportPayload", () => {
     expect(payload.reservations[trip.id][0].reference).toBe("BK-12345");
   });
 
+  it("includes who's on each trip, so a split's ids have names", () => {
+    const trip = createTrip("Split", { start: 3, stops: [["peru-cusco", 1]] })!;
+    addTraveler(trip.id, "Ana");
+    expect(buildExportPayload().travelers[trip.id].map((t) => t.name)).toEqual(["Ana"]);
+  });
+
   it("hands the download the same data it built", () => {
     // The button was untested wiring until the DOM work moved into the module.
     // This asserts the file the user actually receives, not just the payload.
@@ -162,6 +169,7 @@ describe("buildExportPayload", () => {
       checklist: {},
       packing: {},
       rates: {},
+      travelers: {},
     });
     expect(() => JSON.parse(JSON.stringify(payload))).not.toThrow();
   });
