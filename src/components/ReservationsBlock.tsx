@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   KIND_META,
   RESERVATION_KINDS,
@@ -63,8 +63,19 @@ export function ReservationsBlock({
   const [importing, setImporting] = useState(false);
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const [priceNote, setPriceNote] = useState<string | null>(null);
+  // Which import is the live one. A reading arriving after the form moved on
+  // (cancelled, or switched to editing another reservation) belongs to a form
+  // that's gone and must not be poured into the one that's open now.
+  const importSeq = useRef(0);
+  function dropImport() {
+    importSeq.current++;
+    setImporting(false);
+    setImportMsg(null);
+    setPriceNote(null);
+  }
 
   function reset() {
+    dropImport();
     setEditingId(null);
     setKind("stay");
     setProvider("");
@@ -76,15 +87,15 @@ export function ReservationsBlock({
     setOpen(false);
     setPasteOpen(false);
     setPasteText("");
-    setImportMsg(null);
-    setPriceNote(null);
   }
 
   async function importFromPaste() {
+    const seq = ++importSeq.current;
     setImporting(true);
     setImportMsg(null);
     try {
       const result = await extractBooking(pasteText);
+      if (seq !== importSeq.current) return;
       if ("error" in result) {
         setImportMsg(result.error);
         return;
@@ -94,20 +105,28 @@ export function ReservationsBlock({
         return;
       }
       const fill = fillFromBooking(result, tripId);
-      // Only what was found replaces what's there: a field the email didn't
-      // mention keeps whatever was already typed.
+      // A name or code the email didn't give keeps whatever was typed. But
+      // dates and price come as a set: a check-out or an amount left over
+      // from before would describe some other booking, so once the email
+      // gives a date (or a price), the rest of that set is replaced too —
+      // blank where the email had nothing usable.
+      const nextKind = fill.kind ?? kind;
       if (fill.kind) setKind(fill.kind);
       if (fill.provider) setProvider(fill.provider);
       if (fill.reference) setReference(fill.reference);
-      if (fill.start) setStart(fill.start);
-      if (fill.end) setEnd(fill.end);
-      if (fill.amountUsd) setAmount(fill.amountUsd);
+      if (fill.start) {
+        setStart(fill.start);
+        setEnd(nextKind === "stay" ? (fill.end ?? "") : "");
+      } else if (fill.end && nextKind === "stay") {
+        setEnd(fill.end);
+      }
+      if (fill.hasPrice) setAmount(fill.amountUsd ?? "");
       setPriceNote(fill.priceNote ?? null);
       setPasteOpen(false);
       setPasteText("");
       setImportMsg("Filled in from the email — check it, then save.");
     } finally {
-      setImporting(false);
+      if (seq === importSeq.current) setImporting(false);
     }
   }
 
@@ -131,7 +150,9 @@ export function ReservationsBlock({
       provider,
       reference,
       start: start || undefined,
-      end: end || undefined,
+      // The check-out field shows only for a stay; switching kind hides it
+      // but keeps what was typed, which mustn't be saved unseen.
+      end: (kind === "stay" && end) || undefined,
       amountCents,
     });
     if (!saved) {
@@ -148,6 +169,9 @@ export function ReservationsBlock({
   }
 
   function startEdit(r: Reservation) {
+    dropImport();
+    setPasteOpen(false);
+    setPasteText("");
     setEditingId(r.id);
     setKind(r.kind);
     setProvider(r.provider ?? "");
@@ -299,6 +323,7 @@ export function ReservationsBlock({
                     <button
                       type="button"
                       onClick={() => {
+                        dropImport();
                         setPasteOpen(false);
                         setPasteText("");
                       }}
@@ -386,7 +411,11 @@ export function ReservationsBlock({
               <input
                 inputMode="decimal"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  setAmount(e.target.value);
+                  // The note described the imported figure, not this one.
+                  setPriceNote(null);
+                }}
                 placeholder="optional"
                 aria-label="Amount paid in USD"
                 className="mt-1 w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"

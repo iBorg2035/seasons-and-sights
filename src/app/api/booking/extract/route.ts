@@ -100,8 +100,12 @@ export async function POST(req: Request) {
     });
     return Response.json(checkBooking(object, text));
   } catch (err) {
-    // Provider error text can carry internals; keep it to the server log.
-    console.error("[booking] extraction failed", err instanceof Error ? err.message : err);
+    // The error's name and status only. Its message can quote the model's
+    // output — text read from the traveler's email — and the privacy page
+    // promises that text is kept out of logs.
+    const status =
+      typeof err === "object" && err && "statusCode" in err ? ` ${String(err.statusCode)}` : "";
+    console.error(`[booking] extraction failed: ${err instanceof Error ? err.name : "unknown"}${status}`);
     return Response.json(
       { error: "Couldn't read that right now — try again, or fill it in by hand." },
       { status: 502 }

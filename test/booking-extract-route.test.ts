@@ -104,15 +104,23 @@ describe("/api/booking/extract", () => {
       end: null,
       amount: "640.00",
       currency: "EUR",
+      printedTotal: null,
     });
   });
 
   it("keeps the pasted text out of the error log", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    generateObjectMock.mockRejectedValue(new Error("upstream 500"));
+    // Regression: the error's message was logged, and the SDK's validation
+    // errors quote the model's output — text read from the email.
+    generateObjectMock.mockRejectedValue(
+      Object.assign(new Error('Type validation failed: {"reference":"IB6250"}'), {
+        name: "AI_TypeValidationError",
+      })
+    );
     const { POST } = await import("@/app/api/booking/extract/route");
     const res = await POST(post({ text: EMAIL }));
     expect(res.status).toBe(502);
     expect(JSON.stringify(log.mock.calls)).not.toContain("IB6250");
+    expect(JSON.stringify(log.mock.calls)).toContain("AI_TypeValidationError");
   });
 });

@@ -65,6 +65,10 @@ export function parseBooking(raw: unknown): CheckedBooking {
   const amount =
     typeof r.amount === "string" && /^\d+(\.\d+)?$/.test(r.amount) ? r.amount : null;
   const currency = isCurrencyCode(r.currency) ? r.currency : null;
+  const printedTotal =
+    typeof r.printedTotal === "string" && r.printedTotal.trim()
+      ? r.printedTotal.trim().slice(0, 40)
+      : null;
   return {
     found: true,
     kind,
@@ -74,6 +78,7 @@ export function parseBooking(raw: unknown): CheckedBooking {
     end: isoDay(typeof r.end === "string" ? r.end : null),
     amount: amount && currency ? amount : null,
     currency: amount && currency ? currency : null,
+    printedTotal: amount && currency ? null : printedTotal,
   };
 }
 
@@ -87,6 +92,12 @@ export interface BookingFill {
   amountUsd?: string;
   /** Said under the form when the price needed converting, or couldn't be. */
   priceNote?: string;
+  /**
+   * Whether the email had a price at all. When it did, whatever was in the
+   * amount field before belongs to something else — it's replaced, with a
+   * blank if the price couldn't be put in USD.
+   */
+  hasPrice: boolean;
 }
 
 /**
@@ -97,12 +108,18 @@ export interface BookingFill {
  * rather than guessed.
  */
 export function fillFromBooking(b: CheckedBooking, tripId: string): BookingFill {
-  const fill: BookingFill = {};
+  const fill: BookingFill = { hasPrice: !!(b.amount && b.currency) || !!b.printedTotal };
   if (b.kind) fill.kind = b.kind;
   if (b.provider) fill.provider = b.provider;
   if (b.reference) fill.reference = b.reference;
   if (b.start) fill.start = b.start;
-  if (b.end && (b.kind ?? "stay") === "stay") fill.end = b.end;
+  // A check-out only for a stay — or an unclassified booking, where the
+  // form's own kind decides whether it's used.
+  if (b.end && (b.kind === null || b.kind === "stay")) fill.end = b.end;
+
+  if (!(b.amount && b.currency) && b.printedTotal) {
+    fill.priceNote = `The email says ${b.printedTotal}, but not clearly in which currency — enter what that came to in USD.`;
+  }
 
   if (b.amount && b.currency) {
     const minor = parseAmountToMinor(b.amount, b.currency);

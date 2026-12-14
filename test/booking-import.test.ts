@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { checkBooking, isoDay, NO_BOOKING, type ModelBooking } from "@/lib/booking-check";
+import {
+  checkBooking,
+  currencyFits,
+  dateInSource,
+  isoDay,
+  NO_BOOKING,
+  type ModelBooking,
+} from "@/lib/booking-check";
 import { fillFromBooking, parseBooking } from "@/lib/booking-import";
 import { setRate } from "@/lib/fx";
 
@@ -40,6 +47,7 @@ describe("checkBooking", () => {
       end: "2027-03-15",
       amount: "312.00",
       currency: "USD",
+      printedTotal: null,
     });
   });
 
@@ -88,8 +96,116 @@ describe("checkBooking", () => {
     expect(checkBooking({ ...good, found: false }, EMAIL)).toEqual(NO_BOOKING);
   });
 
-  it("files an unknown kind under other rather than dropping the booking", () => {
-    expect(checkBooking({ ...good, kind: "cruise" }, EMAIL).kind).toBe("other");
+  // Regression: an unclassified booking came back as "other", which switched
+  // the form away from the kind the traveler picked and dropped the check-out.
+  it("leaves an unclassified kind to the form, check-out included", () => {
+    const r = checkBooking({ ...good, kind: null }, EMAIL);
+    expect(r.kind).toBeNull();
+    expect(r.end).toBe("2027-03-15");
+    expect(checkBooking({ ...good, kind: "cruise" }, EMAIL).kind).toBeNull();
+  });
+
+  // Regression: a plain substring test let a cut-short code or the tail of a
+  // bigger price through.
+  it("keeps a code or price only as a whole value, not part of a longer one", () => {
+    expect(checkBooking({ ...good, reference: "HCL-4821" }, EMAIL).reference).toBeNull();
+    expect(checkBooking({ ...good, reference: "48213" }, EMAIL).reference).toBeNull();
+    expect(checkBooking({ ...good, provider: "Hotel Casa Lin" }, EMAIL).provider).toBeNull();
+    const bigger = EMAIL.replace("US$ 312.00", "€6,640.00 (EUR)");
+    const tail = checkBooking(
+      { ...good, totalAsPrinted: "640.00", amount: "640.00", currency: "EUR" },
+      bigger
+    );
+    expect(tail.amount).toBeNull();
+    expect(tail.printedTotal).toBeNull();
+    const whole = checkBooking(
+      { ...good, totalAsPrinted: "€6,640.00", amount: "6640.00", currency: "EUR" },
+      bigger
+    );
+    expect([whole.amount, whole.currency]).toEqual(["6640.00", "EUR"]);
+  });
+
+  // Regression: any currency the model named was believed, so a Mexican
+  // hotel's "$3,450.00" could be filled in as US dollars.
+  it("needs the email to back the currency, and names an unsure price instead", () => {
+    const mexico = EMAIL.replace("US$ 312.00", "$3,450.00");
+    const r = checkBooking(
+      { ...good, totalAsPrinted: "$3,450.00", amount: "3450.00", currency: "USD" },
+      mexico
+    );
+    expect([r.amount, r.currency, r.printedTotal]).toEqual([null, null, "$3,450.00"]);
+    const named = checkBooking(
+      { ...good, totalAsPrinted: "$3,450.00", amount: "3450.00", currency: "MXN" },
+      `${mexico}\nAll prices in MXN, taxes included.`
+    );
+    expect([named.amount, named.currency]).toEqual(["3450.00", "MXN"]);
+  });
+
+  // Regression: dates were taken on the model's word — including a year it
+  // made up for "Thu 12 Mar", or "03/12" read the wrong way round.
+  it("keeps a date only when the email shows it, year included", () => {
+    const noYear = EMAIL.replace("Friday, 12 March 2027", "Fri 12 Mar").replace(
+      "Monday, 15 March 2027",
+      "Mon 15 Mar"
+    );
+    const r = checkBooking(good, noYear);
+    expect([r.start, r.end]).toEqual([null, null]);
+    expect(r.found).toBe(true); // the code and price still stand
+  });
+});
+
+describe("currencyFits", () => {
+  const src = "Booking total below.";
+  it("takes a symbol only one currency uses, or an ISO code in the total", () => {
+    expect(currencyFits("EUR", "€1.240,50", src)).toBe(true);
+    expect(currencyFits("USD", "€1.240,50", src)).toBe(false);
+    expect(currencyFits("EUR", "1,240.50 EUR", src)).toBe(true);
+    expect(currencyFits("USD", "1,240.50 EUR", src)).toBe(false);
+    expect(currencyFits("DOP", "RD$6,000.00", src)).toBe(true);
+    expect(currencyFits("USD", "US$ 312.00", src)).toBe(true);
+    expect(currencyFits("BRL", "R$ 1.200,00", src)).toBe(true);
+    expect(currencyFits("USD", "R$ 1.200,00", src)).toBe(false);
+  });
+
+  it("needs the email to name the currency when the symbol is shared", () => {
+    expect(currencyFits("USD", "$312.00", src)).toBe(false);
+    expect(currencyFits("USD", "$312.00", "Prices in USD.")).toBe(true);
+    expect(currencyFits("USD", "$312.00", "Prices in USD or CAD.")).toBe(false);
+    expect(currencyFits("JPY", "¥32,000", "JPY")).toBe(true);
+    expect(currencyFits("JPY", "¥32,000", src)).toBe(false);
+  });
+
+  it("doesn't read a currency into ordinary words", () => {
+    // "all" isn't Albanian lek, and the "L" of "Total" isn't either.
+    expect(currencyFits("ALL", "1,200.00", "Total for all guests")).toBe(false);
+    expect(currencyFits("ALL", "L 1,200.00", "Total for all guests")).toBe(true);
+  });
+});
+
+describe("dateInSource", () => {
+  it("finds dates written out, in more than one language", () => {
+    expect(dateInSource("2027-03-12", "Check-in: Friday, 12 March 2027")).toBe(true);
+    expect(dateInSource("2027-03-12", "Arrive March 12th, 2027 after 3pm")).toBe(true);
+    expect(dateInSource("2027-03-12", "Llegada: 12 de marzo de 2027")).toBe(true);
+    expect(dateInSource("2027-03-12", "Anreise: 12. März 2027")).toBe(true);
+    expect(dateInSource("2027-03-12", "Date: 2027-03-12")).toBe(true);
+  });
+
+  it("refuses a date without its year, or a different day", () => {
+    expect(dateInSource("2027-03-12", "Check-in: Fri 12 Mar")).toBe(false);
+    expect(dateInSource("2027-03-01", "Check-in: Mar 12, 2027")).toBe(false);
+    expect(dateInSource("2026-03-12", "Check-in: 12 March 2027")).toBe(false);
+  });
+
+  it("reads 03/12 only once another date shows which way round it's written", () => {
+    expect(dateInSource("2027-03-12", "In 03/12/2027")).toBe(false);
+    expect(dateInSource("2027-12-03", "In 03/12/2027")).toBe(false);
+    const us = "In 03/12/2027, out 03/15/2027";
+    expect(dateInSource("2027-03-12", us)).toBe(true);
+    expect(dateInSource("2027-12-03", us)).toBe(false);
+    const eu = "In 12/03/27, out 15/03/27";
+    expect(dateInSource("2027-03-12", eu)).toBe(true);
+    expect(dateInSource("2027-07-07", "On 07/07/2027")).toBe(true);
   });
 });
 
@@ -114,6 +230,7 @@ describe("parseBooking (the client's own check)", () => {
       end: "2027-03-15",
       amount: null,
       currency: null,
+      printedTotal: null,
     });
   });
 
@@ -149,7 +266,7 @@ describe("fillFromBooking", () => {
 
   it("leaves out fields the email didn't have, so typed ones survive", () => {
     const fill = fillFromBooking({ ...booked, reference: "HCL-48213" }, "t1");
-    expect(fill).toEqual({ kind: "stay", reference: "HCL-48213" });
+    expect(fill).toEqual({ kind: "stay", reference: "HCL-48213", hasPrice: false });
   });
 
   it("never gives a flight an end date", () => {
