@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   getTrip,
@@ -24,6 +24,7 @@ import {
   removePlanItem,
   routeKm,
   savePlanItem,
+  MAX_PLAN_NOTE,
   MAX_PLAN_TITLE,
   type PlanItem,
 } from "@/lib/day-plan";
@@ -36,6 +37,7 @@ import {
 import { useAuth } from "@/lib/contexts/auth-context";
 import { mirrorRecord, syncRecords } from "@/lib/supabase/trip-records";
 import { useDocumentTitle } from "@/lib/use-document-title";
+import { useRefreshOnFocus } from "@/lib/use-refresh-on-focus";
 import type { Sight } from "@/types";
 
 interface TripDay {
@@ -44,22 +46,34 @@ interface TripDay {
   place: string;
 }
 
-/** Every dated day of the trip, in order, with where you are. End is exclusive. */
+/**
+ * Every day of the trip, in order, with where you are. End is exclusive.
+ *
+ * Only for a trip with exact dates. A trip still planned by month gets its
+ * dates from today — the start month rolls on as months pass — so plans
+ * pinned to those days would drift out of the trip without anyone changing
+ * it. Until the dates are locked in there are no days to plan.
+ */
 export function tripDays(trip: SavedTripLite): TripDay[] {
+  if (!isBooked(trip)) return [];
   const legs = tripSlimLegs(trip);
   const ranges = tripDateRanges(trip, legs);
+  // In date order, so when two stays overlap the shared day goes to the one
+  // that started first — the stop you're leaving — whatever the stop order.
+  const dated = legs
+    .map((leg, i) => ({ leg, r: ranges[i] }))
+    .filter((x): x is { leg: (typeof legs)[number]; r: NonNullable<(typeof ranges)[number]> } => !!x.r)
+    .sort((a, b) => a.r.start.getTime() - b.r.start.getTime());
   const out: TripDay[] = [];
   const seen = new Set<string>();
-  legs.forEach((leg, i) => {
-    const r = ranges[i];
-    if (!r) return;
+  for (const { leg, r } of dated) {
     for (let d = new Date(r.start); d < r.end; d.setDate(d.getDate() + 1)) {
       const day = formatDay(d);
-      if (seen.has(day)) continue; // a travel day belongs to the stop you leave
+      if (seen.has(day)) continue;
       seen.add(day);
       out.push({ day, regionId: leg.region.id, place: leg.region.name });
     }
-  });
+  }
   return out.sort((a, b) => a.day.localeCompare(b.day));
 }
 
@@ -72,38 +86,50 @@ function fmtLong(day: DayStamp): string {
   });
 }
 
-/** Bookings that pin a day: arrivals, departures, check-ins and check-outs. */
-function anchorsOn(reservations: Reservation[], day: DayStamp): string[] {
-  const out: string[] = [];
+/**
+ * Bookings that pin a day: arrivals, departures, check-ins and check-outs.
+ * Keyed by booking and line, not text — two flights on one day with the same
+ * airline and no code read the same.
+ */
+function anchorsOn(reservations: Reservation[], day: DayStamp): { key: string; text: string }[] {
+  const out: { key: string; text: string }[] = [];
   for (const r of reservations) {
     const who = r.provider || KIND_META[r.kind].label;
     const ref = r.reference ? ` · ${r.reference}` : "";
     if (r.start === day) {
-      out.push(
-        r.kind === "stay"
-          ? `${KIND_META.stay.icon} Check in: ${who}${ref}`
-          : `${KIND_META[r.kind].icon} ${who}${ref}`
-      );
+      out.push({
+        key: `${r.id}:start`,
+        text:
+          r.kind === "stay"
+            ? `${KIND_META.stay.icon} Check in: ${who}${ref}`
+            : `${KIND_META[r.kind].icon} ${who}${ref}`,
+      });
     }
     if (r.kind === "stay" && r.end === day) {
-      out.push(`${KIND_META.stay.icon} Check out: ${who}`);
+      out.push({ key: `${r.id}:end`, text: `${KIND_META.stay.icon} Check out: ${who}` });
     }
   }
   return out;
 }
 
-/** One fetch per destination per page visit; sights are static data. */
+/**
+ * One fetch per destination for as long as the app is open (sights are
+ * static data). Only a good answer is kept: a failed or refused fetch is
+ * forgotten, so the next form asks again rather than showing no ideas until
+ * a full reload.
+ */
 const sightCache = new Map<string, Promise<Sight[]>>();
 function sightsFor(regionId: string): Promise<Sight[]> {
   let p = sightCache.get(regionId);
   if (!p) {
+    const forget = () => {
+      sightCache.delete(regionId);
+      return [] as Sight[];
+    };
     p = fetch(`/api/region-detail?id=${encodeURIComponent(regionId)}`)
-      .then((r) => (r.ok ? r.json() : { sights: [] }))
-      .then((d: { sights?: Sight[] }) => (Array.isArray(d.sights) ? d.sights : []))
-      .catch(() => {
-        sightCache.delete(regionId); // offline: try again next time
-        return [];
-      });
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d: { sights?: Sight[] }) => (Array.isArray(d.sights) ? d.sights : forget()))
+      .catch(forget);
     sightCache.set(regionId, p);
   }
   return p;
@@ -116,6 +142,14 @@ interface FormDraft {
   note: string;
   lat?: number;
   lng?: number;
+  place?: string;
+}
+
+interface Pin {
+  lat: number;
+  lng: number;
+  /** The sight's name: the title keeps the pin while it still says this. */
+  name: string;
 }
 
 function ItemForm({
@@ -138,8 +172,10 @@ function ItemForm({
   const [time, setTime] = useState(initial?.time ?? "");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [note, setNote] = useState(initial?.note ?? "");
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
-    initial?.lat != null && initial?.lng != null ? { lat: initial.lat, lng: initial.lng } : null
+  const [pin, setPin] = useState<Pin | null>(
+    initial?.lat != null && initial?.lng != null
+      ? { lat: initial.lat, lng: initial.lng, name: initial.place ?? initial.title }
+      : null
   );
   const [error, setError] = useState<string | null>(null);
   const [ideas, setIdeas] = useState<Sight[]>([]);
@@ -161,7 +197,7 @@ function ItemForm({
       time,
       title,
       note,
-      ...(coords ?? {}),
+      ...(pin ? { lat: pin.lat, lng: pin.lng, place: pin.name } : {}),
     });
     if (err) {
       setError(err);
@@ -171,7 +207,7 @@ function ItemForm({
       setTime("");
       setTitle("");
       setNote("");
-      setCoords(null);
+      setPin(null);
     }
     setError(null);
   }
@@ -189,7 +225,7 @@ function ItemForm({
               type="button"
               onClick={() => {
                 setTitle(s.name);
-                setCoords({ lat: s.lat, lng: s.lng });
+                setPin({ lat: s.lat, lng: s.lng, name: s.name });
               }}
               className="rounded-full border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:border-teal-400 hover:text-teal-800"
             >
@@ -234,9 +270,11 @@ function ItemForm({
           <input
             value={title}
             onChange={(e) => {
-              setTitle(e.target.value);
-              // A typed-over idea is no longer that place.
-              setCoords(null);
+              const next = e.target.value;
+              setTitle(next);
+              // Adding to a sight's name ("… at 8") keeps its place; typing
+              // something that no longer names it is a different plan.
+              if (pin && !next.toLowerCase().includes(pin.name.toLowerCase())) setPin(null);
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter") submit();
@@ -248,10 +286,24 @@ function ItemForm({
           />
         </label>
       </div>
+      {pin && (
+        <p className="flex items-center gap-1 text-[11px] text-slate-500">
+          📍 On the map as {pin.name}
+          <button
+            type="button"
+            onClick={() => setPin(null)}
+            aria-label="Remove the map pin"
+            className="rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            ×
+          </button>
+        </p>
+      )}
       <div className="flex flex-wrap items-end gap-2">
         <input
           value={note}
           onChange={(e) => setNote(e.target.value)}
+          maxLength={MAX_PLAN_NOTE}
           placeholder="Note (optional): meeting point, what to bring…"
           aria-label="Note"
           className="min-w-[12rem] flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
@@ -303,34 +355,48 @@ export function TripDaysView({ tripId }: { tripId: string }) {
       setTrip(getTrip(tripId));
       setLoaded(true);
     };
+    // Another tab changing the trip's dates moves the days as well as the plans.
+    const onStorage = () => {
+      loadTrip();
+      reload();
+    };
     loadTrip();
     reload();
     window.addEventListener(SAVED_TRIPS_EVENT, loadTrip);
     window.addEventListener(TRIP_RECORDS_EVENT, reload);
-    window.addEventListener("storage", reload);
+    window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener(SAVED_TRIPS_EVENT, loadTrip);
       window.removeEventListener(TRIP_RECORDS_EVENT, reload);
-      window.removeEventListener("storage", reload);
+      window.removeEventListener("storage", onStorage);
     };
   }, [tripId, reload]);
 
-  // Reconcile with the cloud on sign-in, like the journal does for its own.
-  useEffect(() => {
-    if (!user) return;
-    const userId = user.id;
+  // Reconcile with the cloud on sign-in, like the journal does for its own —
+  // and again when the tab comes back, so a laptop left open on this page
+  // picks up what was planned on the phone.
+  const userId = user?.id;
+  const cancelSync = useRef<() => void>(() => {});
+  const syncPlans = useCallback(() => {
+    if (!userId) return;
+    cancelSync.current();
     let cancelled = false;
-    (async () => {
+    cancelSync.current = () => {
+      cancelled = true;
+    };
+    void (async () => {
       for (const entity of [PLAN_ENTITY, RESERVATION_ENTITY]) {
         await syncRecords(userId, tripId, entity);
         if (cancelled) return;
       }
       reload();
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id, tripId, reload]);
+  }, [userId, tripId, reload]);
+  useEffect(() => {
+    syncPlans();
+    return () => cancelSync.current();
+  }, [syncPlans]);
+  useRefreshOnFocus(syncPlans);
 
   const changed = useCallback(
     (ids: string[]) => {
@@ -371,6 +437,7 @@ export function TripDaysView({ tripId }: { tripId: string }) {
       note: d.note,
       lat: d.lat,
       lng: d.lng,
+      place: d.place,
     });
     if (!r.ok) return r.error;
     if (existing) setEditing(null);
@@ -478,8 +545,6 @@ export function TripDaysView({ tripId }: { tripId: string }) {
         <h1 className="mt-1 text-3xl font-bold tracking-tight text-slate-900">Day by day</h1>
         <p className="mt-1 text-sm text-slate-500">
           What you&apos;re doing each day, with your bookings alongside.
-          {!isBooked(trip) &&
-            " These dates follow your planned months — lock in exact dates on the trip page and plans stay on their days."}
         </p>
       </header>
 
@@ -490,7 +555,9 @@ export function TripDaysView({ tripId }: { tripId: string }) {
         >
           <h2 className="font-semibold text-amber-900">Outside the trip&apos;s dates now</h2>
           <p className="text-sm text-amber-900">
-            The trip&apos;s dates changed. Move these to a day you&apos;ll be there, or delete them.
+            {isBooked(trip)
+              ? "The trip's dates changed. Move these to a day you'll be there, or delete them."
+              : "These were planned for exact dates this trip doesn't have now. Lock in its dates to move them back, or delete them."}
           </p>
           <ul className="mt-2 divide-y divide-amber-200">
             {stranded.map((i) => (
@@ -534,9 +601,25 @@ export function TripDaysView({ tripId }: { tripId: string }) {
       )}
 
       {days.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
-          Add stops with dates to this trip, and each day will appear here to plan.
-        </p>
+        <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+          {isBooked(trip) ? (
+            <p>Give this trip&apos;s stops dates, and each day will appear here to plan.</p>
+          ) : (
+            <>
+              <p>
+                A day-by-day plan needs the trip&apos;s exact dates. While it&apos;s
+                planned by month, its dates move as the months pass, and plans
+                would drift off their days.
+              </p>
+              <Link
+                href={`/trips/${tripId}`}
+                className="mt-3 inline-block font-medium text-teal-700 hover:underline"
+              >
+                Lock in dates on the trip page →
+              </Link>
+            </>
+          )}
+        </div>
       ) : (
         <ol className="space-y-3">
           {days.map(({ day, regionId, place }, index) => {
@@ -580,7 +663,7 @@ export function TripDaysView({ tripId }: { tripId: string }) {
                 {anchors.length > 0 && (
                   <ul className="border-b border-slate-100 px-4 py-1.5 text-xs text-slate-600">
                     {anchors.map((a) => (
-                      <li key={a}>{a}</li>
+                      <li key={a.key}>{a.text}</li>
                     ))}
                   </ul>
                 )}

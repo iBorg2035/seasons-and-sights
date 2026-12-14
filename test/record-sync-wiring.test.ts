@@ -24,6 +24,7 @@ const WRITERS = [
   { file: "src/components/TripJournalView.tsx", what: "journal and expenses" },
   { file: "src/components/ExpenseSection.tsx", what: "confirmed FX rates" },
   { file: "src/components/TripView.tsx", what: "reservations" },
+  { file: "src/components/TripDaysView.tsx", what: "day plans" },
 ];
 
 describe("per-trip writes reach the cloud immediately", () => {
@@ -48,6 +49,10 @@ describe("open tabs don't sit on a stale copy", () => {
 
   it("re-syncs trip records when the tab regains focus", () => {
     expect(read("src/components/TripView.tsx")).toContain("useRefreshOnFocus");
+  });
+
+  it("re-syncs day plans when the tab regains focus", () => {
+    expect(read("src/components/TripDaysView.tsx")).toMatch(/useRefreshOnFocus\(/);
   });
 });
 

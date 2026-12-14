@@ -31,6 +31,11 @@ export interface PlanItem extends TripRecord {
   /** Where it is, when it came from a sight — enables map links and best order. */
   lat?: number;
   lng?: number;
+  /**
+   * The sight the coordinates belong to. A title can grow ("El Limón
+   * waterfall at 8") and keep the place; one that no longer names it can't.
+   */
+  place?: string;
   /** Position among the day's untimed items. */
   order: number;
 }
@@ -43,6 +48,7 @@ export interface PlanDraft {
   note?: string;
   lat?: number;
   lng?: number;
+  place?: string;
 }
 
 /** ISO date, but only a real calendar date — "2027-02-30" is not one. */
@@ -54,8 +60,9 @@ export function isoDay(v: unknown): string | null {
 }
 
 /** "HH:MM", or null. Accepts "9:05" and returns "09:05". */
-export function normalizeTime(v: string | undefined | null): string | null {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(v?.trim() ?? "");
+export function normalizeTime(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim());
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
@@ -74,15 +81,31 @@ function validCoords(lat: unknown, lng: unknown): boolean {
   );
 }
 
-/** Rows come from storage and the cloud: drop what can't be shown, repair what can. */
+/**
+ * Rows come from storage and the cloud, written by any version of the app:
+ * drop what can't be shown, repair what can — and never let a wrong-typed
+ * field reach rendering (an object as a note throws) or sorting ("9:05"
+ * sorts after "10:00" as text).
+ */
 function normalize(r: PlanItem): PlanItem | null {
   if (!isoDay(r.day)) return null;
   if (typeof r.title !== "string" || !r.title.trim()) return null;
-  const out: PlanItem = { ...r, order: Number.isFinite(r.order) ? r.order : 0 };
-  if (r.time !== undefined && normalizeTime(r.time) === null) delete out.time;
-  if ((r.lat !== undefined || r.lng !== undefined) && !validCoords(r.lat, r.lng)) {
+  const out: PlanItem = {
+    ...r,
+    title: r.title.slice(0, MAX_PLAN_TITLE),
+    order: Number.isFinite(r.order) ? r.order : 0,
+  };
+  const time = normalizeTime(r.time);
+  if (time) out.time = time;
+  else delete out.time;
+  if (typeof r.note === "string" && r.note.trim()) out.note = r.note.slice(0, MAX_PLAN_NOTE);
+  else delete out.note;
+  if (!validCoords(r.lat, r.lng)) {
     delete out.lat;
     delete out.lng;
+    delete out.place;
+  } else if (typeof r.place !== "string" || !r.place.trim()) {
+    delete out.place;
   }
   return out;
 }
@@ -125,13 +148,19 @@ export function savePlanItem(
     if (!t) return { ok: false, error: "Enter a time like 09:30, or leave it blank." };
     time = t;
   }
-  const note = draft.note?.trim().slice(0, MAX_PLAN_NOTE) || undefined;
+  const note = draft.note?.trim() || undefined;
+  if (note && note.length > MAX_PLAN_NOTE) {
+    return { ok: false, error: `Keep the note under ${MAX_PLAN_NOTE} characters.` };
+  }
   const coords = validCoords(draft.lat, draft.lng);
+  const place = coords ? draft.place?.trim().slice(0, MAX_PLAN_TITLE) || undefined : undefined;
 
   const existing = listPlan(tripId);
   const previous = draft.id ? existing.find((i) => i.id === draft.id) : undefined;
-  // Moving to another day puts it at the end there, like adding it fresh.
-  const keepsPlace = previous && previous.day === draft.day;
+  // Moving to another day puts it at the end there, like adding it fresh —
+  // and so does losing its time: its stored order was never a place among
+  // the untimed ones.
+  const keepsPlace = previous && previous.day === draft.day && !(previous.time && !time);
   const order = keepsPlace
     ? previous.order
     : Math.max(0, ...existing.filter((i) => i.day === draft.day).map((i) => i.order + 1));
@@ -143,6 +172,7 @@ export function savePlanItem(
     title,
     ...(note ? { note } : {}),
     ...(coords ? { lat: draft.lat, lng: draft.lng } : {}),
+    ...(place ? { place } : {}),
     order,
     updatedAt: now,
   };

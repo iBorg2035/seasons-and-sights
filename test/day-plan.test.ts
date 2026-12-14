@@ -10,6 +10,7 @@ import {
   mapLink,
   moveItem,
   normalizeTime,
+  MAX_PLAN_NOTE,
   PLAN_ENTITY,
   routeKm,
   savePlanItem,
@@ -86,6 +87,50 @@ describe("saving a plan", () => {
     expect(only).toMatchObject({ id: "c", title: "Kept", order: 0 });
     expect(only.time).toBeUndefined();
     expect(only.lat).toBeUndefined();
+  });
+
+  // Regression: a wrong-typed field from the cloud crashed the page (a
+  // number as a time, an object as a note) or sorted wrong ("9:05" as text).
+  it("repairs wrong-typed rows instead of crashing or mis-sorting", () => {
+    localStorage.setItem(
+      recordsKey(PLAN_ENTITY, "t1"),
+      JSON.stringify([
+        { id: "a", updatedAt: 1, day: "2027-03-12", title: "Numeric time", time: 930, order: 0 },
+        { id: "b", updatedAt: 1, day: "2027-03-12", title: "Ten", time: "10:00", order: 1 },
+        { id: "c", updatedAt: 1, day: "2027-03-12", title: "Nine-oh-five", time: "9:05", order: 2 },
+        { id: "d", updatedAt: 1, day: "2027-03-12", title: "Odd note", note: { x: 1 }, order: 3 },
+      ])
+    );
+    const rows = listPlan("t1");
+    expect(rows.map((r) => [r.time ?? "", r.title])).toEqual([
+      ["09:05", "Nine-oh-five"],
+      ["10:00", "Ten"],
+      ["", "Numeric time"],
+      ["", "Odd note"],
+    ]);
+    expect(rows.find((r) => r.id === "d")?.note).toBeUndefined();
+  });
+
+  // Regression: a long note was cut to 500 characters without a word.
+  it("refuses a note that's too long rather than cutting it", () => {
+    const r = savePlanItem("t1", { day: "2027-03-12", title: "Meet", note: "x".repeat(MAX_PLAN_NOTE + 1) });
+    expect(r).toEqual({ ok: false, error: `Keep the note under ${MAX_PLAN_NOTE} characters.` });
+  });
+
+  // Regression: a plan whose time was removed kept its old order number,
+  // landing somewhere in the middle of the untimed ones.
+  it("puts a plan last among the untimed ones when its time is removed", () => {
+    add("A");
+    const boat = add("Boat", { time: "08:00" });
+    add("B");
+    savePlanItem("t1", { id: boat.id, day: "2027-03-12", title: "Boat" });
+    expect(titles()).toEqual(["A", "B", "Boat"]);
+  });
+
+  it("keeps which sight a place came from, only alongside the place", () => {
+    const pinned = add("El Limón at 8", { lat: 19.28, lng: -69.44, place: "El Limón waterfall" });
+    expect(pinned.place).toBe("El Limón waterfall");
+    expect(add("Lunch", { place: "Somewhere" }).place).toBeUndefined();
   });
 });
 
