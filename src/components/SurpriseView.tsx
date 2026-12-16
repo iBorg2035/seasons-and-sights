@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { Continent } from "@/types";
 import { REGIONS_SLIM, type SlimRegion } from "@/data/regions-slim";
@@ -48,13 +48,23 @@ export function SurpriseView({
   // different one, and the pick would change under them a moment later.
   const monthKnown = useToday() !== null;
 
-  // Re-roll whenever the filters change or the user shuffles.
+  // What the visitor had asked for at the last roll. If that hasn't changed,
+  // the clock moved the month on (midnight on the 1st, with no month picked).
+  const rolledFor = useRef<string | null>(null);
+
+  // Re-roll whenever the filters change or the user shuffles. When only the
+  // clock moved, keep the pick if it still suits the new month, rather than
+  // swap it under someone reading it.
   useEffect(() => {
     if (!monthKnown) return;
     const dry = candidates.filter(
       (r) => climateForMonth(r, month).season === "dry"
     );
     const pool = dry.length ? dry : candidates;
+    const asked = `${rollCount}|${continent}|${picked}`;
+    const onlyTheClockMoved = rolledFor.current === asked;
+    rolledFor.current = asked;
+    if (onlyTheClockMoved && pick && pool.some((r) => r.id === pick.id)) return;
     setPick(pool.length ? pool[Math.floor(Math.random() * pool.length)] : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidates, rollCount, monthKnown]);

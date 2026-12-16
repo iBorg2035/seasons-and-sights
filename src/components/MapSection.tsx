@@ -18,10 +18,18 @@ function fmtDate(d: Date): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-export function MapSection({ trip }: { trip: SavedTripLite }) {
-  const start = resolveStartMonth(trip.start);
-  const legs = tripSlimLegs(trip);
-  const ranges = tripDateRanges(trip, legs);
+export function MapSection({
+  trip,
+  today,
+}: {
+  trip: SavedTripLite;
+  /** Today in the visitor's browser, from the trip page (see useToday). A trip with no start month is
+   *  planned from it. */
+  today: Date;
+}) {
+  const start = resolveStartMonth(trip.start, today);
+  const legs = tripSlimLegs(trip, today);
+  const ranges = tripDateRanges(trip, legs, today);
   const totalDays = legs.reduce((sum, l) => sum + legDays(l), 0);
   // The earliest dated stay, as the route header and trip card say: dates
   // can be entered out of order.

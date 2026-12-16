@@ -25,7 +25,6 @@ import {
   bookableStay,
   datesForMonth,
 } from "@/lib/season";
-import { useToday } from "@/lib/use-today";
 import type { Sight, TravelToolkit as Toolkit } from "@/types";
 
 interface RegionDetail {
@@ -65,6 +64,7 @@ export function StopDetail({
   stayDatesFixed = false,
   onSetExactDates,
   reservationSlot,
+  today,
 }: {
   /** Trip the packing ticks are saved against. Absent on the region page. */
   tripId?: string;
@@ -90,17 +90,16 @@ export function StopDetail({
   /** The stop's saved bookings. Passed in rather than fetched here so this
    *  component stays presentational and usable outside a trip. */
   reservationSlot?: React.ReactNode;
+  /** Today in the visitor's browser, from the page (see useToday). The season
+   *  strip marks its month, and booking dates start from it. Passed in, never
+   *  read from the clock here, so the stop agrees with the rest of the page. */
+  today: Date;
 }) {
   const [detail, setDetail] = useState<RegionDetail | null>(null);
   // A failed fetch must surface (retryable), never leave skeletons spinning —
   // the infinite-skeleton bug class this codebase has shipped before.
   const [failed, setFailed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
-  // Today in the visitor's browser. It moves on by itself at midnight (see
-  // useToday), so a stop left open into a new month follows it: its strip, its
-  // packing month and its booking dates. Never null in practice: stops only
-  // render once their trip has loaded in the browser, after hydration.
-  const today = useToday() ?? new Date();
   const now = monthOf(today);
   const destination = `${region.name}, ${region.country}`;
 

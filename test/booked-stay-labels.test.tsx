@@ -59,7 +59,7 @@ describe("booked trip sections", () => {
   });
 
   it("route chips and total show nights, not months", () => {
-    const { container } = render(<RouteSection trip={thailand} />);
+    const { container } = render(<RouteSection today={new Date()} trip={thailand} />);
     const text = container.textContent ?? "";
     expect(text).toContain("Koh Samui· 11d");
     expect(text).toContain("Chiang Mai· 11d");
@@ -70,7 +70,7 @@ describe("booked trip sections", () => {
   });
 
   it("map timeline shows nights and the real start date", () => {
-    const { container } = render(<MapSection trip={thailand} />);
+    const { container } = render(<MapSection today={new Date()} trip={thailand} />);
     const text = container.textContent ?? "";
     expect(text).toContain("(11d)");
     expect(text).toContain("(1w)");
@@ -79,7 +79,7 @@ describe("booked trip sections", () => {
   });
 
   it("sizes the timeline segments by nights", () => {
-    const { container } = render(<RouteSection trip={thailand} />);
+    const { container } = render(<RouteSection today={new Date()} trip={thailand} />);
     const grows = [...container.querySelectorAll<HTMLElement>("div[style]")]
       .map((el) => el.style.flexGrow)
       .filter(Boolean);

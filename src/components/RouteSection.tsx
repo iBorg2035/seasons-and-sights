@@ -47,8 +47,12 @@ export function RouteSection({
   trip,
   onStartChange,
   onInterestsChange,
+  today,
 }: {
   trip: SavedTripLite;
+  /** Today in the visitor's browser, from the trip page (see useToday). A trip with no start month is
+   *  planned from it, and it decides which stop is under way. */
+  today: Date;
   /** Called when the user picks a new start month (1–12). */
   onStartChange?: (month: number) => void;
   /** Called when the user toggles a travel-interest chip. */
@@ -76,7 +80,7 @@ export function RouteSection({
 
   const stops = tripToSlimStops(trip);
   // `start` is 1-based; anything outside 1-12 falls back to the current month.
-  const start = resolveStartMonth(trip.start);
+  const start = resolveStartMonth(trip.start, today);
   const isFlexible = isFlexibleStart(trip.start);
 
   if (stops.length === 0) {
@@ -87,11 +91,10 @@ export function RouteSection({
     );
   }
 
-  const now = new Date();
-  const legs = tripSlimLegs(trip, now);
+  const legs = tripSlimLegs(trip, today);
   // tripDateRanges, not legDateRanges: a booked trip must show the dates the
   // user committed, not ones re-derived from its start month.
-  const ranges = tripDateRanges(trip, legs, now);
+  const ranges = tripDateRanges(trip, legs, today);
   // A trip with no start month is planned from the current month, so its
   // first leg "began" on the 1st — two weeks ago, mid-month. Those dates are a
   // planning aid, not a claim the traveler has left: a brand-new trip said
@@ -99,7 +102,7 @@ export function RouteSection({
   // someone actually chose — locked in, or a start month they picked — can
   // put a trip under way.
   const datesAreReal = isBooked(trip) || !isFlexible;
-  const active = datesAreReal ? findActiveLeg(ranges, now) : null;
+  const active = datesAreReal ? findActiveLeg(ranges, today) : null;
   const health = assessTripHealth(legs, {
     // Locked-in dates aren't an estimate, whatever the start month says.
     isFlexibleStart: !datesAreReal,
@@ -107,7 +110,7 @@ export function RouteSection({
   });
   const interests = trip.interests ?? [];
   const totalCost = estimateTripCost(legs);
-  const spendSoFar = active ? estimateSpendSoFar(legs, ranges, now) : 0;
+  const spendSoFar = active ? estimateSpendSoFar(legs, ranges, today) : 0;
 
   /**
    * The reconciliation the estimator has been missing. Compared against the
@@ -118,7 +121,7 @@ export function RouteSection({
    * Computed unconditionally, unlike `spendSoFar` above: a finished trip is
    * exactly when this comparison is most worth seeing.
    */
-  const estimatedToDate = datesAreReal ? estimateSpendSoFar(legs, ranges, now) : 0;
+  const estimatedToDate = datesAreReal ? estimateSpendSoFar(legs, ranges, today) : 0;
   // Reservations count as money spent — you paid it — but are shown apart from
   // logged expenses so it's clear which is a booking and which is day-to-day.
   // Without this, anyone who records a hotel as a reservation would have to

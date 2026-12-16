@@ -125,8 +125,12 @@ export function StopsSection({
   onLockInDates,
   reservations,
   onReservationChanged,
+  today,
 }: {
   trip: SavedTripLite;
+  /** Today in the visitor's browser, from the trip page (see useToday). A trip with no start month is
+   *  planned from it; each stop's details get it too. */
+  today: Date;
   /** Apply an edit to the trip page's working copy. */
   onEdit: (mutate: (trip: SavedTripLite) => void) => void;
   /** Switch the trip onto real dates — the same action as the mode toggle,
@@ -158,11 +162,11 @@ export function StopsSection({
     })
     .filter((s): s is NonNullable<typeof s> => s !== null);
 
-  const legs = tripSlimLegs(trip);
+  const legs = tripSlimLegs(trip, today);
   // The stop's real window: committed dates when booked, the planned range
   // otherwise. Indexed by leg, and legs are in stops order only when booked —
   // so look it up by region below rather than by row index.
-  const legRanges = tripDateRanges(trip, legs);
+  const legRanges = tripDateRanges(trip, legs, today);
   // planItinerary reorders for best fit; map region id → leg for the label.
   const legByRegion = new Map(legs.map((l) => [l.region.id, l]));
   const reservationsByRegion = new Map<string, Reservation[]>();
@@ -339,6 +343,7 @@ export function StopsSection({
               >
                 <StopDetail
                   tripId={trip.id}
+                  today={today}
                   region={region}
                   prevStop={i > 0 ? resolved[i - 1]?.region : undefined}
                   stayMonth={leg?.months[0]}

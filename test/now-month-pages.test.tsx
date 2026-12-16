@@ -5,7 +5,7 @@ import { renderToString } from "react-dom/server";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { REGIONS_SLIM, getSlimRegion } from "@/data/regions-slim";
-import { MONTH_NAMES, climateForMonth } from "@/lib/season";
+import { MONTH_NAMES, climateForMonth, seasonFitScore } from "@/lib/season";
 import { useNowMonth } from "@/lib/use-today";
 import { ExploreGrid } from "@/components/ExploreGrid";
 import { WhenToGoView } from "@/components/WhenToGoView";
@@ -255,6 +255,76 @@ describe("a page opened in a new month", { timeout: 30_000 }, () => {
     expect(container.textContent).toContain("In November, go to…");
     const pick = REGIONS_SLIM.find((r) => r.name === container.querySelector("h2")!.textContent)!;
     expect(climateForMonth(pick, 11).season).toBe("dry");
+  });
+});
+
+describe("/surprise left open into a new month", () => {
+  beforeEach(() => {
+    // Midnight is a timer: fake it as well as the clock.
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(2026, 9, 31, 23, 59, 30)); // 30 seconds before November
+  });
+
+  /** What /surprise rolls from in a month: what's dry, of what suits it. */
+  function pool(month: number) {
+    const suits = REGIONS_SLIM.filter((r) => seasonFitScore(r, month) >= 60).sort(
+      (a, b) => seasonFitScore(b, month) - seasonFitScore(a, month)
+    );
+    const dry = suits.filter((r) => climateForMonth(r, month).season === "dry");
+    return dry.length ? dry : suits;
+  }
+  const october = pool(10);
+  const november = pool(11);
+  /** Makes every roll land at the October pool's `i`-th destination. */
+  const rollTo = (i: number) =>
+    vi.spyOn(Math, "random").mockReturnValue((i + 0.5) / october.length);
+  const pickName = (container: HTMLElement) => container.querySelector("h2")!.textContent;
+  async function passMidnight() {
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+  }
+
+  // Review finding: with no month picked, the pick changed at midnight on the
+  // 1st, under someone reading it.
+  it("keeps its pick at midnight if it still suits the new month", async () => {
+    const i = october.findIndex((r) => november.includes(r));
+    expect(i).toBeGreaterThanOrEqual(0);
+    const random = rollTo(i);
+    const { container } = render(<SurpriseView serverMonth={10} />);
+    expect(container.textContent).toContain("In October, go to…");
+    expect(pickName(container)).toBe(october[i].name);
+
+    await passMidnight();
+    expect(container.textContent).toContain("In November, go to…");
+    expect(pickName(container)).toBe(october[i].name);
+    expect(random).toHaveBeenCalledTimes(1);
+  });
+
+  it("rolls again at midnight if the pick doesn't suit the new month", async () => {
+    const j = october.findIndex((r) => !november.includes(r));
+    expect(j).toBeGreaterThanOrEqual(0);
+    const random = rollTo(j);
+    const { container } = render(<SurpriseView serverMonth={10} />);
+    expect(pickName(container)).toBe(october[j].name);
+
+    await passMidnight();
+    expect(container.textContent).toContain("In November, go to…");
+    expect(random).toHaveBeenCalledTimes(2);
+    expect(november.map((r) => r.name)).toContain(pickName(container));
+  });
+
+  it("still rolls again when the visitor shuffles", async () => {
+    const i = october.findIndex((r) => november.includes(r));
+    const random = rollTo(i);
+    const { container, getByRole } = render(<SurpriseView serverMonth={10} />);
+    await passMidnight();
+    expect(random).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(getByRole("button", { name: /surprise me/i }));
+    expect(random).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("In November, go to…");
   });
 });
 

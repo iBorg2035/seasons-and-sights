@@ -38,7 +38,7 @@ describe("<StopDetail>", () => {
     // Bangkok here so the module-level detail cache (keyed by region id)
     // can't be pre-warmed by the success test below.
     mockFetch(() => Promise.reject(new Error("offline")));
-    render(<StopDetail region={bangkok} />);
+    render(<StopDetail today={new Date()} region={bangkok} />);
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     expect(screen.getByRole("alert").textContent).toMatch(
       /couldn't load the full destination details/i
@@ -53,14 +53,14 @@ describe("<StopDetail>", () => {
     // short-circuit straight to the resolved state.
     const cusco = getSlimRegion("peru-cusco")!;
     mockFetch(() => new Promise(() => {})); // never resolves — stay pending
-    render(<StopDetail region={cusco} />);
+    render(<StopDetail today={new Date()} region={cusco} />);
     const statuses = screen.getAllByRole("status");
     expect(statuses.length).toBeGreaterThan(0);
   });
 
   it("renders the fetched detail (sights, festivals, advisory, packing)", async () => {
     mockFetch(async () => new Response(JSON.stringify(okPayload), { status: 200 }));
-    render(<StopDetail region={kyoto} stayMonth={4} />);
+    render(<StopDetail today={new Date()} region={kyoto} stayMonth={4} />);
     await waitFor(() => expect(screen.getByText("Fushimi Inari")).toBeTruthy());
     expect(screen.getByText(/Gion Matsuri/)).toBeTruthy();
     expect(screen.getByText(/Very safe\./)).toBeTruthy();
@@ -79,28 +79,28 @@ describe("<StopDetail>", () => {
       spy.mock.calls.filter(([u]) => String(u).includes("/api/region-detail"));
 
     const first = mockFetch(async () => new Response(JSON.stringify(okPayload), { status: 200 }));
-    const view = render(<StopDetail region={hoian} />);
+    const view = render(<StopDetail today={new Date()} region={hoian} />);
     await waitFor(() => expect(screen.getByText("Fushimi Inari")).toBeTruthy());
     expect(detailCalls(first)).toHaveLength(1);
     view.unmount();
 
     // Re-expand against a fresh spy, so any refetch is unmistakable.
     const second = mockFetch(async () => new Response(JSON.stringify(okPayload), { status: 200 }));
-    render(<StopDetail region={hoian} />);
+    render(<StopDetail today={new Date()} region={hoian} />);
     await waitFor(() => expect(screen.getByText("Fushimi Inari")).toBeTruthy());
     expect(detailCalls(second)).toHaveLength(0);
   });
 
   it("highlights a festival that falls during the passed stayMonths", async () => {
     mockFetch(async () => new Response(JSON.stringify(okPayload), { status: 200 }));
-    render(<StopDetail region={kyoto} stayMonths={[7]} />);
+    render(<StopDetail today={new Date()} region={kyoto} stayMonths={[7]} />);
     await waitFor(() => expect(screen.getByText(/Gion Matsuri/)).toBeTruthy());
     expect(screen.getByText(/During your stay/i)).toBeTruthy();
   });
 
   it("does not highlight a festival outside the passed stayMonths", async () => {
     mockFetch(async () => new Response(JSON.stringify(okPayload), { status: 200 }));
-    render(<StopDetail region={kyoto} stayMonths={[1]} />);
+    render(<StopDetail today={new Date()} region={kyoto} stayMonths={[1]} />);
     await waitFor(() => expect(screen.getByText(/Gion Matsuri/)).toBeTruthy());
     expect(screen.queryByText(/During your stay/i)).toBeNull();
   });

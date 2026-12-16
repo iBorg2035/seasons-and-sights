@@ -61,6 +61,7 @@ describe("a reservation whose stop was removed", () => {
     const onChanged = vi.fn();
     render(
       <StopsSection
+        today={new Date()}
         trip={trip}
         onEdit={() => {}}
         reservations={listReservations("t1")}
@@ -83,6 +84,7 @@ describe("a reservation whose stop was removed", () => {
     saveReservation("t1", { kind: "stay", regionId: "thailand-chiangmai", provider: "Chiang Mai Inn" });
     render(
       <StopsSection
+        today={new Date()}
         trip={{ ...trip, stops: [] }}
         onEdit={() => {}}
         reservations={listReservations("t1")}
@@ -93,7 +95,7 @@ describe("a reservation whose stop was removed", () => {
 
   it("isn't listed apart while its stop is on the trip", () => {
     saveReservation("t1", { kind: "stay", regionId: "thailand-bangkok", provider: "Bangkok Hostel" });
-    render(<StopsSection trip={trip} onEdit={() => {}} reservations={listReservations("t1")} />);
+    render(<StopsSection today={new Date()} trip={trip} onEdit={() => {}} reservations={listReservations("t1")} />);
     expect(strandedGroup()).toBeNull();
     expect(screen.getByText("Bangkok Hostel")).toBeTruthy();
   });

@@ -21,8 +21,11 @@ import { tripSlimLegs } from "@/lib/trip-plan-slim";
 export function TripModeToggle({
   trip,
   onSwitch,
+  today,
 }: {
   trip: SavedTripLite;
+  /** Today in the visitor's browser, from the trip page (see useToday). */
+  today: Date;
   onSwitch: (mode: "planning" | "booked") => void;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -57,14 +60,14 @@ export function TripModeToggle({
 
   // Only compute the plan when it's needed for the confirm.
   const reorders = confirming
-    ? wouldReorder(trip.stops, tripSlimLegs(trip))
+    ? wouldReorder(trip.stops, tripSlimLegs(trip, today))
     : false;
   // With no start month the dates start today rather than on the plan's 1st
   // (lockInRanges) — said here, before anything is committed. Re-locking a
   // trip that already has dates restores those instead.
   const startsToday =
     confirming && isFlexibleStart(trip.start) && !trip.bookedDates?.some((d) => d != null)
-      ? new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })
+      ? today.toLocaleDateString("en-US", { month: "short", day: "numeric" })
       : null;
 
   return (
