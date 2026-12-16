@@ -4,14 +4,26 @@ import { SeasonBadge } from "@/components/SeasonBadge";
 import { SeasonStrip } from "@/components/SeasonStrip";
 import { DestinationImage } from "@/components/DestinationImage";
 import { AddToTripButton } from "@/components/AddToTripButton";
-import { bestMonths, climateForMonth } from "@/lib/season";
+import { bestMonths, climateForMonth, type ClimateRegion } from "@/lib/season";
+
+/** What a card shows of a destination. */
+export type CardRegion = Pick<Region, "id" | "name" | "country" | "continent" | "photo"> &
+  ClimateRegion;
+
+/**
+ * Just the fields a card shows, for a server page to hand to a client
+ * component: whatever it passes is sent to the browser.
+ */
+export function cardRegion({ id, name, country, continent, photo, months }: Region): CardRegion {
+  return { id, name, country, continent, photo, months };
+}
 
 export function RegionCard({
   region,
   month,
   nowMonth,
 }: {
-  region: Region;
+  region: CardRegion;
   /** 1-based month the badge/strip should reflect. Defaults to `nowMonth`. */
   month?: number;
   /**

@@ -4,8 +4,9 @@ import { act, type ReactElement } from "react";
 import { renderToString } from "react-dom/server";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
-import { getSlimRegion } from "@/data/regions-slim";
-import { MONTH_NAMES } from "@/lib/season";
+import { REGIONS_SLIM, getSlimRegion } from "@/data/regions-slim";
+import { MONTH_NAMES, climateForMonth } from "@/lib/season";
+import { useNowMonth } from "@/lib/use-today";
 import { ExploreGrid } from "@/components/ExploreGrid";
 import { WhenToGoView } from "@/components/WhenToGoView";
 import { WhereCanIGoView } from "@/components/WhereCanIGoView";
@@ -14,7 +15,7 @@ import { CompareView } from "@/components/CompareView";
 import { FestivalsView } from "@/components/FestivalsView";
 import { CountryDryMonths } from "@/components/CountryDryMonths";
 import { CountryDestinations } from "@/components/CountryDestinations";
-import { RegionCard } from "@/components/RegionCard";
+import { RegionCard, cardRegion } from "@/components/RegionCard";
 
 // Bug: these pages took "now" from the server. The home page, /when-to-go and
 // /where-can-i-go were built once per deploy, so they kept the deploy's month,
@@ -50,6 +51,7 @@ afterEach(() => {
   hydrated = undefined;
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -221,13 +223,55 @@ describe("a page opened in a new month", { timeout: 30_000 }, () => {
 
   it("a country page: shows each destination's season in the visitor's month", async () => {
     const { serverDoc, container, recoverable } = await serveThenHydrate(
-      <CountryDestinations regions={[cusco]} serverMonth={SERVER_MONTH} />
+      <CountryDestinations regions={[cardRegion(cusco)]} serverMonth={SERVER_MONTH} />
     );
     expect(cardBadge(serverDoc, cusco.id)).toBe("Shoulder season now");
     expect(cardStripMonth(serverDoc, cusco.id)).toBe("Oct");
     expect(recoverable).toEqual([]);
     expect(cardBadge(container, cusco.id)).toBe("Wet season now");
     expect(cardStripMonth(container, cusco.id)).toBe("Nov");
+  });
+
+  // Review finding: the cards' regions are sent to the browser, and whole
+  // regions carried the country facts and climate blurbs the cards never show.
+  it("a country page: sends the browser only what its cards show", () => {
+    expect(Object.keys(cardRegion(cusco)).sort()).toEqual([
+      "continent",
+      "country",
+      "id",
+      "months",
+      "name",
+      "photo",
+    ]);
+  });
+
+  // Review finding: the pick was rolled for the server's month on hydrating,
+  // then replaced by one for the visitor's a moment later.
+  it("/surprise: rolls its first pick once, for the visitor's month", async () => {
+    // Each roll calls Math.random once.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    const { container } = await serveThenHydrate(<SurpriseView serverMonth={SERVER_MONTH} />);
+    expect(random).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("In November, go to…");
+    const pick = REGIONS_SLIM.find((r) => r.name === container.querySelector("h2")!.textContent)!;
+    expect(climateForMonth(pick, 11).season).toBe("dry");
+  });
+});
+
+describe("useNowMonth", () => {
+  // Review finding: it re-rendered after every hydration, even in the
+  // server's month, which drew every card on the home page twice.
+  it("doesn't render again after hydrating in the server's month", async () => {
+    let renders = 0;
+    function NowMonth() {
+      renders++;
+      return <span>{useNowMonth(11)}</span>;
+    }
+    const { container, recoverable } = await serveThenHydrate(<NowMonth />);
+    expect(recoverable).toEqual([]);
+    expect(container.textContent).toBe("11");
+    // Once on the server, once hydrating.
+    expect(renders).toBe(2);
   });
 });
 

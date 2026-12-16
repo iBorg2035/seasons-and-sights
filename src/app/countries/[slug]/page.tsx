@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { REGIONS } from "@/data/regions";
-import { getSlimRegion } from "@/data/regions-slim";
 import { advisoryFor } from "@/data/advisories";
 import { CountryDestinations } from "@/components/CountryDestinations";
+import { cardRegion } from "@/components/RegionCard";
 import { CountryDryMonths } from "@/components/CountryDryMonths";
 import { SafetyNote } from "@/components/SafetyNote";
 import { VisaByNationality } from "@/components/VisaByNationality";
@@ -77,8 +77,8 @@ export default async function CountryPage({
   const advisory = advisoryFor(country);
   const counts = dryCounts(regions);
   const serverMonth = monthOf();
-  // Slim copies for the cards: they're sent to the browser.
-  const cards = regions.flatMap((r) => getSlimRegion(r.id) ?? []);
+  // Only what the cards show: it's sent to the browser.
+  const cards = regions.map(cardRegion);
   const total = regions.length;
 
   return (

@@ -4,7 +4,8 @@ import { formatDay, monthOf, parseDay } from "@/lib/season";
 // Tells React to re-read the date at the visitor's next midnight, and when the
 // tab comes back into view (timers in background tabs can run late), so every
 // component showing "today" or "now" moves on together, even with no other
-// reason to re-render. React only re-renders if the day actually changed.
+// reason to re-render. React only re-renders a component if what it reads
+// (the day, or for useNowMonth the month) actually changed.
 function subscribe(onChange: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const untilMidnight = () => {
@@ -24,6 +25,7 @@ function subscribe(onChange: () => void): () => void {
 }
 const browserDay = () => formatDay(new Date());
 const serverDay = () => null;
+const browserMonth = () => monthOf(new Date());
 
 /**
  * Today in the visitor's own time zone, or null while the page is rendered on
@@ -45,11 +47,15 @@ export function useToday(): Date | null {
 /**
  * The visitor's own month, or `serverMonth` (the month the server rendered
  * as "now") while the page is server-rendered and hydrated, so both agree.
- * The server runs on UTC and regenerates a destination page once a day, so on
- * the first day of a month its page can still say last month; the browser
+ * The server runs on UTC and regenerates a page at most once a day, so on the
+ * first day of a month its page can still say last month; the browser
  * corrects it straight after hydrating.
+ *
+ * It reads the month rather than the day, so it only re-renders when the month
+ * changes: not after hydrating in the server's month (which would draw every
+ * destination card on the home page twice), and not at a midnight inside the
+ * month.
  */
 export function useNowMonth(serverMonth: number): number {
-  const today = useToday();
-  return today ? monthOf(today) : serverMonth;
+  return useSyncExternalStore(subscribe, browserMonth, () => serverMonth);
 }

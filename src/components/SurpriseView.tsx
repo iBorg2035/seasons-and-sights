@@ -14,7 +14,7 @@ import {
   climateForMonth,
   seasonFitScore,
 } from "@/lib/season";
-import { useNowMonth } from "@/lib/use-today";
+import { useNowMonth, useToday } from "@/lib/use-today";
 
 const CONTINENTS: (Continent | "any")[] = ["any", ...CONTINENT_ORDER];
 
@@ -44,15 +44,20 @@ export function SurpriseView({
       .sort((a, b) => seasonFitScore(b, month) - seasonFitScore(a, month));
   }, [month, continent]);
 
+  // Not while the page still shows the server's month: the visitor's can be a
+  // different one, and the pick would change under them a moment later.
+  const monthKnown = useToday() !== null;
+
   // Re-roll whenever the filters change or the user shuffles.
   useEffect(() => {
+    if (!monthKnown) return;
     const dry = candidates.filter(
       (r) => climateForMonth(r, month).season === "dry"
     );
     const pool = dry.length ? dry : candidates;
     setPick(pool.length ? pool[Math.floor(Math.random() * pool.length)] : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candidates, rollCount]);
+  }, [candidates, rollCount, monthKnown]);
 
   const others = candidates.filter((r) => r.id !== pick?.id).slice(0, 6);
   const monthName = MONTH_NAMES_LONG[month - 1];
