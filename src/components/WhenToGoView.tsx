@@ -11,8 +11,8 @@ import {
   MONTH_NAMES_LONG,
   SEASON_META,
   climateForMonth,
-  monthOf,
 } from "@/lib/season";
+import { useNowMonth } from "@/lib/use-today";
 
 const ORDER: Season[] = ["dry", "shoulder", "wet"];
 
@@ -38,8 +38,19 @@ function groupByContinent(
   }));
 }
 
-export function WhenToGoView() {
-  const [month, setMonth] = useState(monthOf());
+export function WhenToGoView({
+  serverMonth,
+}: {
+  /**
+   * The month the server rendered as "now". The visitor's own month replaces
+   * it once the browser knows it (see useNowMonth).
+   */
+  serverMonth: number;
+}) {
+  const nowMonth = useNowMonth(serverMonth);
+  // Opens on the visitor's month; a month they pick stays picked.
+  const [picked, setPicked] = useState<number | null>(null);
+  const month = picked ?? nowMonth;
 
   const groups = useMemo(() => {
     const out: Record<Season, typeof REGIONS_SLIM> = {
@@ -62,7 +73,7 @@ export function WhenToGoView() {
           return (
             <button
               key={label}
-              onClick={() => setMonth(value)}
+              onClick={() => setPicked(value)}
               aria-pressed={active}
               className={`rounded-lg py-2 text-sm font-medium transition ${
                 active
@@ -105,7 +116,12 @@ export function WhenToGoView() {
                   </h3>
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
                     {cr.map((region) => (
-                      <RegionCard key={region.id} region={region} month={month} />
+                      <RegionCard
+                        key={region.id}
+                        region={region}
+                        month={month}
+                        nowMonth={nowMonth}
+                      />
                     ))}
                   </div>
                 </div>

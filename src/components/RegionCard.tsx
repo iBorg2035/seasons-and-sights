@@ -4,18 +4,25 @@ import { SeasonBadge } from "@/components/SeasonBadge";
 import { SeasonStrip } from "@/components/SeasonStrip";
 import { DestinationImage } from "@/components/DestinationImage";
 import { AddToTripButton } from "@/components/AddToTripButton";
-import { bestMonths, climateForMonth, monthOf } from "@/lib/season";
+import { bestMonths, climateForMonth } from "@/lib/season";
 
 export function RegionCard({
   region,
   month,
+  nowMonth,
 }: {
   region: Region;
-  /** 1-based month the badge/strip should reflect. Defaults to current month. */
+  /** 1-based month the badge/strip should reflect. Defaults to `nowMonth`. */
   month?: number;
+  /**
+   * The visitor's current month, from useNowMonth in the client component
+   * rendering the card. The card doesn't read the clock itself: on a static or
+   * regenerated page that would be the server's month, not the visitor's.
+   */
+  nowMonth: number;
 }) {
-  const activeMonth = month ?? monthOf();
-  const isNow = activeMonth === monthOf();
+  const activeMonth = month ?? nowMonth;
+  const isNow = activeMonth === nowMonth;
   const { season } = climateForMonth(region, activeMonth);
 
   return (

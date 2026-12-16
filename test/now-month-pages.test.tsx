@@ -1,0 +1,245 @@
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { act, type ReactElement } from "react";
+import { renderToString } from "react-dom/server";
+import { hydrateRoot, type Root } from "react-dom/client";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import { getSlimRegion } from "@/data/regions-slim";
+import { MONTH_NAMES } from "@/lib/season";
+import { ExploreGrid } from "@/components/ExploreGrid";
+import { WhenToGoView } from "@/components/WhenToGoView";
+import { WhereCanIGoView } from "@/components/WhereCanIGoView";
+import { SurpriseView } from "@/components/SurpriseView";
+import { CompareView } from "@/components/CompareView";
+import { FestivalsView } from "@/components/FestivalsView";
+import { CountryDryMonths } from "@/components/CountryDryMonths";
+import { CountryDestinations } from "@/components/CountryDestinations";
+import { RegionCard } from "@/components/RegionCard";
+
+// Bug: these pages took "now" from the server. The home page, /when-to-go and
+// /where-can-i-go were built once per deploy, so they kept the deploy's month,
+// and the home page and /when-to-go hit a hydration error once the visitor's
+// month was a different one. /surprise, /compare, /festivals and the country
+// pages are regenerated daily, so on the first day of a month they could
+// still show the previous one, and the country pages' strip and cards were
+// never corrected in the browser.
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}));
+// Leaflet can't run here, and the map isn't what's under test.
+vi.mock("@/components/WorldMap", () => ({ WorldMap: () => null }));
+
+// Rendered by the server on October 31; opened by the visitor on November 1.
+// Cusco is in shoulder season in October and wet season in November.
+const SERVER_NOW = new Date(2026, 9, 31, 20, 0);
+const VISITOR_NOW = new Date(2026, 10, 1, 9, 0);
+const SERVER_MONTH = 10;
+const cusco = getSlimRegion("peru-cusco")!;
+const MONTHS: readonly string[] = MONTH_NAMES;
+
+let hydrated: Root | undefined;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+});
+
+afterEach(() => {
+  // Testing Library only unmounts what it rendered.
+  if (hydrated) act(() => hydrated!.unmount());
+  hydrated = undefined;
+  cleanup();
+  vi.useRealTimers();
+  document.body.innerHTML = "";
+});
+
+/** Renders `ui` as the server did on SERVER_NOW, then hydrates it on VISITOR_NOW. */
+async function serveThenHydrate(ui: ReactElement) {
+  vi.setSystemTime(SERVER_NOW);
+  const html = renderToString(ui);
+  vi.setSystemTime(VISITOR_NOW);
+  const container = document.createElement("div");
+  container.innerHTML = html;
+  document.body.append(container);
+  const recoverable: unknown[] = [];
+  await act(async () => {
+    hydrated = hydrateRoot(container, ui, {
+      onRecoverableError: (error) => recoverable.push(error),
+    });
+  });
+  const serverDoc = new DOMParser().parseFromString(html, "text/html");
+  return { serverDoc, container, recoverable };
+}
+
+/** The month a page with month buttons shows: the pressed one. */
+function pressedMonth(root: ParentNode): string | undefined {
+  return [...root.querySelectorAll('button[aria-pressed="true"]')]
+    .map((button) => button.textContent ?? "")
+    .find((label) => MONTHS.includes(label));
+}
+
+/** The month a page with a month dropdown shows. */
+function selectedMonth(root: ParentNode): string | undefined {
+  const select = root.querySelector("select")!;
+  return MONTHS[Number(select.value) - 1];
+}
+
+function clickMonth(root: HTMLElement, month: string) {
+  fireEvent.click(within(root).getByRole("button", { name: month }));
+}
+
+function chooseMonth(root: HTMLElement, month: string) {
+  fireEvent.change(root.querySelector("select")!, {
+    target: { value: String(MONTHS.indexOf(month) + 1) },
+  });
+}
+
+/** The season badge on a destination's card, e.g. "Wet season now". */
+function cardBadge(root: ParentNode, regionId: string): string | undefined {
+  const card = root.querySelector(`a[href="/regions/${regionId}"]`)!;
+  return [...card.querySelectorAll("span")]
+    .map((span) => span.textContent ?? "")
+    .find((text) => /^(Dry|Shoulder|Wet) season( now)?$/.test(text));
+}
+
+/** The month a destination card's season strip outlines. */
+function cardStripMonth(root: ParentNode, regionId: string): string | undefined {
+  const card = root.querySelector(`a[href="/regions/${regionId}"]`)!;
+  return card.querySelector(".ring-2")?.getAttribute("title")?.split(":")[0];
+}
+
+const PAGES_WITH_A_MONTH_PICKER = [
+  {
+    page: "the home page",
+    ui: () => <ExploreGrid serverMonth={SERVER_MONTH} />,
+    shown: selectedMonth,
+    pick: chooseMonth,
+  },
+  {
+    page: "/when-to-go",
+    ui: () => <WhenToGoView serverMonth={SERVER_MONTH} />,
+    shown: pressedMonth,
+    pick: clickMonth,
+  },
+  {
+    page: "/where-can-i-go",
+    ui: () => <WhereCanIGoView serverMonth={SERVER_MONTH} />,
+    shown: selectedMonth,
+    pick: chooseMonth,
+  },
+  {
+    page: "/surprise",
+    ui: () => <SurpriseView serverMonth={SERVER_MONTH} />,
+    shown: pressedMonth,
+    pick: clickMonth,
+  },
+  {
+    page: "/compare",
+    ui: () => <CompareView serverMonth={SERVER_MONTH} />,
+    shown: pressedMonth,
+    pick: clickMonth,
+  },
+];
+
+// The home page and /when-to-go render a card for every destination, which
+// is slow under a full parallel run.
+describe("a page opened in a new month", { timeout: 30_000 }, () => {
+  describe.each(PAGES_WITH_A_MONTH_PICKER)("$page", ({ ui, shown, pick }) => {
+    it("opens on the visitor's month, with no hydration error", async () => {
+      const { serverDoc, container, recoverable } = await serveThenHydrate(ui());
+      // The server's HTML keeps its own month, for crawlers and visitors
+      // without JavaScript.
+      expect(shown(serverDoc)).toBe("Oct");
+      expect(recoverable).toEqual([]);
+      expect(shown(container)).toBe("Nov");
+    });
+
+    it("keeps a month the visitor picks", async () => {
+      const { container } = await serveThenHydrate(ui());
+      pick(container, "Jul");
+      expect(shown(container)).toBe("Jul");
+    });
+  });
+
+  it("the home page: says (now) and puts the cards' now badges on the visitor's month", async () => {
+    const nowOption = (root: ParentNode) =>
+      [...root.querySelectorAll("option")]
+        .map((option) => option.textContent)
+        .find((text) => text?.endsWith("(now)"));
+    const { serverDoc, container } = await serveThenHydrate(
+      <ExploreGrid serverMonth={SERVER_MONTH} />
+    );
+    expect(nowOption(serverDoc)).toBe("October (now)");
+    expect(cardBadge(serverDoc, cusco.id)).toBe("Shoulder season now");
+    expect(nowOption(container)).toBe("November (now)");
+    expect(cardBadge(container, cusco.id)).toBe("Wet season now");
+    expect(cardStripMonth(container, cusco.id)).toBe("Nov");
+
+    // A picked month isn't "now", and "now" stays on the visitor's month.
+    chooseMonth(container, "Jul");
+    expect(nowOption(container)).toBe("November (now)");
+    expect(cardBadge(container, cusco.id)).toBe("Dry season");
+  });
+
+  it("/when-to-go: puts the cards' now badges on the visitor's month", async () => {
+    const { serverDoc, container } = await serveThenHydrate(
+      <WhenToGoView serverMonth={SERVER_MONTH} />
+    );
+    expect(cardBadge(serverDoc, cusco.id)).toBe("Shoulder season now");
+    expect(cardBadge(container, cusco.id)).toBe("Wet season now");
+  });
+
+  it("/festivals: marks the visitor's month as this month", async () => {
+    // The section tagged "this month", and the month button picked out in teal.
+    const thisMonth = (root: ParentNode) => ({
+      section: [...root.querySelectorAll("h2")]
+        .find((h2) => h2.querySelector("span")?.textContent === "this month")
+        ?.firstChild?.textContent,
+      button: [...root.querySelectorAll("button")].find((button) =>
+        button.classList.contains("text-teal-700")
+      )?.textContent,
+    });
+    const { serverDoc, container, recoverable } = await serveThenHydrate(
+      <FestivalsView serverMonth={SERVER_MONTH} />
+    );
+    expect(thisMonth(serverDoc)).toEqual({ section: "October", button: "Oct" });
+    expect(recoverable).toEqual([]);
+    expect(thisMonth(container)).toEqual({ section: "November", button: "Nov" });
+  });
+
+  it("a country page: outlines the visitor's month in the dry-months strip", async () => {
+    const current = (root: ParentNode) =>
+      root.querySelector('[aria-current="date"]')?.getAttribute("aria-label");
+    const counts = [0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 1, 0];
+    const { serverDoc, container, recoverable } = await serveThenHydrate(
+      <CountryDryMonths counts={counts} total={3} serverMonth={SERVER_MONTH} />
+    );
+    expect(current(serverDoc)).toBe("Oct: 2 of 3 dry");
+    expect(recoverable).toEqual([]);
+    expect(current(container)).toBe("Nov: 1 of 3 dry");
+  });
+
+  it("a country page: shows each destination's season in the visitor's month", async () => {
+    const { serverDoc, container, recoverable } = await serveThenHydrate(
+      <CountryDestinations regions={[cusco]} serverMonth={SERVER_MONTH} />
+    );
+    expect(cardBadge(serverDoc, cusco.id)).toBe("Shoulder season now");
+    expect(cardStripMonth(serverDoc, cusco.id)).toBe("Oct");
+    expect(recoverable).toEqual([]);
+    expect(cardBadge(container, cusco.id)).toBe("Wet season now");
+    expect(cardStripMonth(container, cusco.id)).toBe("Nov");
+  });
+});
+
+describe("RegionCard", () => {
+  it("takes now from its nowMonth prop, never the clock", () => {
+    vi.setSystemTime(new Date(2026, 2, 15)); // March, to tell the two apart
+    const { unmount } = render(<RegionCard region={cusco} nowMonth={11} />);
+    expect(cardBadge(document, cusco.id)).toBe("Wet season now");
+    expect(cardStripMonth(document, cusco.id)).toBe("Nov");
+    unmount();
+
+    render(<RegionCard region={cusco} month={10} nowMonth={11} />);
+    expect(cardBadge(document, cusco.id)).toBe("Shoulder season");
+  });
+});

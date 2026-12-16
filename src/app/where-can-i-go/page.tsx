@@ -7,6 +7,12 @@ export const metadata = {
     "Tell us when you're free and your budget — we'll rank every destination by season fit so you find the best place to travel.",
 };
 
+// Regenerate in the background ~daily. The browser corrects "now" to the
+// visitor's own month (useNowMonth), so this only limits how long the
+// server's HTML, which crawlers and the first paint see, can show the wrong
+// month. Without it, that HTML kept the month of the last deploy.
+export const revalidate = 86400;
+
 export default function WhereCanIGoPage() {
   return (
     <div>
@@ -21,7 +27,7 @@ export default function WhereCanIGoPage() {
         </p>
       </section>
 
-      <WhereCanIGoView initialMonth={monthOf()} />
+      <WhereCanIGoView serverMonth={monthOf()} />
     </div>
   );
 }

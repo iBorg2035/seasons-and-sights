@@ -4,10 +4,20 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { getAllEventsSlim } from "@/data/events-slim";
 import { MONTH_NAMES, MONTH_NAMES_LONG } from "@/lib/season";
+import { useNowMonth } from "@/lib/use-today";
 
 type MonthFilter = number | "all";
 
-export function FestivalsView({ initialMonth }: { initialMonth: number }) {
+export function FestivalsView({
+  serverMonth,
+}: {
+  /**
+   * The month the server rendered as "now". The visitor's own month replaces
+   * it once the browser knows it (see useNowMonth).
+   */
+  serverMonth: number;
+}) {
+  const nowMonth = useNowMonth(serverMonth);
   const [month, setMonth] = useState<MonthFilter>("all");
   const all = useMemo(() => getAllEventsSlim(), []);
 
@@ -40,7 +50,7 @@ export function FestivalsView({ initialMonth }: { initialMonth: number }) {
         </button>
         {MONTH_NAMES.map((label, i) => {
           const value = i + 1;
-          const isNow = value === initialMonth;
+          const isNow = value === nowMonth;
           return (
             <button
               key={label}
@@ -70,7 +80,7 @@ export function FestivalsView({ initialMonth }: { initialMonth: number }) {
             <section key={m}>
               <h2 className="mb-3 flex items-center gap-2 font-semibold text-slate-900">
                 {MONTH_NAMES_LONG[m - 1]}
-                {m === initialMonth && (
+                {m === nowMonth && (
                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
                     this month
                   </span>

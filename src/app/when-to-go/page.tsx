@@ -1,10 +1,17 @@
 import { WhenToGoView } from "@/components/WhenToGoView";
+import { monthOf } from "@/lib/season";
 
 export const metadata = {
   title: "When to go",
   description:
     "Pick a month and see which destinations across Asia, the Americas, Europe, Africa, and Oceania are in dry, shoulder, or wet season.",
 };
+
+// Regenerate in the background ~daily. The browser corrects "now" to the
+// visitor's own month (useNowMonth), so this only limits how long the
+// server's HTML, which crawlers and the first paint see, can show the wrong
+// month. Without it, that HTML kept the month of the last deploy.
+export const revalidate = 86400;
 
 export default function WhenToGoPage() {
   return (
@@ -20,7 +27,7 @@ export default function WhenToGoPage() {
         </p>
       </section>
 
-      <WhenToGoView />
+      <WhenToGoView serverMonth={monthOf()} />
     </div>
   );
 }

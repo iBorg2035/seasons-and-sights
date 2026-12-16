@@ -7,7 +7,10 @@ export const metadata = {
     "Put two or three destinations side by side — season, crowds, best time, and budget — for any month.",
 };
 
-// Regenerate daily so the default compare month stays current.
+// Regenerate in the background ~daily. The browser corrects "now" to the
+// visitor's own month (useNowMonth), so this only limits how long the
+// server's HTML, which crawlers and the first paint see, can show the wrong
+// month.
 export const revalidate = 86400;
 
 export default function ComparePage() {
@@ -24,7 +27,7 @@ export default function ComparePage() {
         </p>
       </section>
 
-      <CompareView initialMonth={monthOf()} />
+      <CompareView serverMonth={monthOf()} />
     </div>
   );
 }

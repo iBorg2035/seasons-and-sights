@@ -7,11 +7,11 @@ import { CONTINENT_ORDER, CONTINENT_LABEL } from "@/lib/continents";
 import { RegionCard } from "@/components/RegionCard";
 import { WorldMap } from "@/components/WorldMap";
 import {
-  monthOf,
   seasonFitScore,
   SEASON_META,
   MONTH_NAMES_LONG,
 } from "@/lib/season";
+import { useNowMonth } from "@/lib/use-today";
 
 type Filter = "all" | Continent;
 type StyleFilter = "all" | SightType;
@@ -33,7 +33,15 @@ const STYLES: { value: StyleFilter; label: string }[] = [
 
 const LEGEND: Season[] = ["dry", "shoulder", "wet"];
 
-export function ExploreGrid() {
+export function ExploreGrid({
+  serverMonth,
+}: {
+  /**
+   * The month the server rendered as "now". The visitor's own month replaces
+   * it once the browser knows it (see useNowMonth).
+   */
+  serverMonth: number;
+}) {
   const [filter, setFilter] = useState<Filter>("all");
   const [style, setStyle] = useState<StyleFilter>("all");
   const [query, setQuery] = useState("");
@@ -45,9 +53,11 @@ export function ExploreGrid() {
    * which is the common case, but "when should I go to X" is the question this
    * whole app exists to answer, so it can't only ever answer it for today.
    */
-  const currentMonth = monthOf();
-  const [month, setMonth] = useState(currentMonth);
-  const isNow = month === currentMonth;
+  const nowMonth = useNowMonth(serverMonth);
+  // A month the visitor picks stays picked.
+  const [picked, setPicked] = useState<number | null>(null);
+  const month = picked ?? nowMonth;
+  const isNow = month === nowMonth;
 
   const regions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -136,14 +146,14 @@ export function ExploreGrid() {
 
           <select
             value={month}
-            onChange={(e) => setMonth(Number(e.target.value))}
+            onChange={(e) => setPicked(Number(e.target.value))}
             aria-label="Month to judge destinations by"
             className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
           >
             {MONTH_NAMES_LONG.map((name, i) => (
               <option key={name} value={i + 1}>
                 {name}
-                {i + 1 === currentMonth ? " (now)" : ""}
+                {i + 1 === nowMonth ? " (now)" : ""}
               </option>
             ))}
           </select>
@@ -197,7 +207,12 @@ export function ExploreGrid() {
       ) : (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {regions.map((region) => (
-            <RegionCard key={region.id} region={region} month={month} />
+            <RegionCard
+              key={region.id}
+              region={region}
+              month={month}
+              nowMonth={nowMonth}
+            />
           ))}
         </div>
       )}

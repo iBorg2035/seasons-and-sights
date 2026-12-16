@@ -1,5 +1,6 @@
 import { ExploreGrid } from "@/components/ExploreGrid";
 import { OnboardingIntro } from "@/components/OnboardingIntro";
+import { monthOf } from "@/lib/season";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 
 const websiteJsonLd = {
@@ -10,6 +11,12 @@ const websiteJsonLd = {
   description:
     "Travel-planning by season — find destinations in their dry or shoulder season and plan a route that chases good weather.",
 };
+
+// Regenerate in the background ~daily. The browser corrects "now" to the
+// visitor's own month (useNowMonth), so this only limits how long the
+// server's HTML, which crawlers and the first paint see, can show the wrong
+// month. Without it, that HTML kept the month of the last deploy.
+export const revalidate = 86400;
 
 export default function HomePage() {
   return (
@@ -36,7 +43,7 @@ export default function HomePage() {
         </p>
       </section>
 
-      <ExploreGrid />
+      <ExploreGrid serverMonth={monthOf()} />
     </div>
   );
 }

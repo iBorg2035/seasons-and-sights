@@ -14,11 +14,23 @@ import {
   climateForMonth,
   seasonFitScore,
 } from "@/lib/season";
+import { useNowMonth } from "@/lib/use-today";
 
 const CONTINENTS: (Continent | "any")[] = ["any", ...CONTINENT_ORDER];
 
-export function SurpriseView({ initialMonth }: { initialMonth: number }) {
-  const [month, setMonth] = useState(initialMonth);
+export function SurpriseView({
+  serverMonth,
+}: {
+  /**
+   * The month the server rendered as "now". The visitor's own month replaces
+   * it once the browser knows it (see useNowMonth).
+   */
+  serverMonth: number;
+}) {
+  const nowMonth = useNowMonth(serverMonth);
+  // Defaults to the visitor's month; a month they pick stays picked.
+  const [picked, setPicked] = useState<number | null>(null);
+  const month = picked ?? nowMonth;
   const [continent, setContinent] = useState<Continent | "any">("any");
   const [pick, setPick] = useState<SlimRegion | null>(null);
   const [rollCount, setRollCount] = useState(0);
@@ -58,7 +70,7 @@ export function SurpriseView({ initialMonth }: { initialMonth: number }) {
               return (
                 <button
                   key={label}
-                  onClick={() => setMonth(value)}
+                  onClick={() => setPicked(value)}
                   aria-pressed={value === month}
                   className={`rounded-lg py-1.5 text-sm font-medium transition ${
                     value === month
