@@ -5,6 +5,7 @@ import { AssistantChat } from "@/components/AssistantChat";
 import type { TripContextPayload } from "@/lib/assistant/types";
 import type { SightType } from "@/types";
 import type { SuggestedStop } from "@/lib/assistant/suggested-stops";
+import type { BookedRange } from "@/lib/saved-trips";
 
 export function TripCopilot({
   trip,
@@ -18,22 +19,28 @@ export function TripCopilot({
     start: number;
     stops: [string, number][];
     interests?: SightType[];
+    mode?: "planning" | "booked";
+    bookedDates?: (BookedRange | null)[];
   };
 }) {
   const [open, setOpen] = useState(true);
 
+  // Mode and dates included: without them a trip locked in for July was
+  // judged on the current month's weather.
   const tripContext: TripContextPayload = {
     id: trip.id,
     name: trip.name,
     start: trip.start,
     stops: trip.stops,
     interests: trip.interests,
+    mode: trip.mode,
+    bookedDates: trip.bookedDates,
   };
 
   return (
     <section
       id="copilot"
-      className="scroll-mt-32 rounded-2xl border border-teal-200/80 bg-gradient-to-br from-teal-50/80 to-white p-4 dark:border-teal-900 dark:from-teal-950/40 dark:to-zinc-950"
+      className="scroll-mt-[var(--trip-sticky-offset,8rem)] rounded-2xl border border-teal-200/80 bg-gradient-to-br from-teal-50/80 to-white p-4 dark:border-teal-900 dark:from-teal-950/40 dark:to-zinc-950"
     >
       <div className="mb-3 flex items-center justify-between gap-3">
         <div>

@@ -14,15 +14,32 @@ import type { Season } from "@/types";
  * in an otherwise dark page — which was the actual complaint, and picking a
  * lighter light-mode style alone would have made it worse.
  *
- * Both are Carto's keyless CDN, intended to serve real sites — unlike
- * osm.org's tiles, which are for OSM's own use. Attribution is required and
- * identical for both. Override with NEXT_PUBLIC_MAP_TILE_URL to pin a single
- * style, or to move to a keyed provider if traffic outgrows Carto's fair use.
+ * Both come from Carto's CDN, intended to serve real sites — unlike osm.org's
+ * tiles, which are for OSM's own use. Attribution is required and identical
+ * for both. Override with NEXT_PUBLIC_MAP_TILE_URL to pin a single style, or
+ * to move to another provider entirely.
  */
-const LIGHT_TILES =
-  "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
-const DARK_TILES =
-  "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+
+/**
+ * Carto's basemap key. Since 25 September 2026 Carto serves raster tiles only
+ * with one: a keyless request gets an "API KEY REQUIRED" placeholder, which is
+ * how every map on the live site went blank while still loading "fine". The
+ * key is free (carto.com/basemaps/apikey) and ships to the browser by design —
+ * what protects it is the website restriction set on it in Carto's dashboard,
+ * not secrecy. Appended to both styles so theme-following keeps working.
+ */
+const CARTO_KEY = process.env.NEXT_PUBLIC_CARTO_BASEMAPS_KEY?.trim();
+
+function withCartoKey(url: string): string {
+  return CARTO_KEY ? `${url}?key=${encodeURIComponent(CARTO_KEY)}` : url;
+}
+
+const LIGHT_TILES = withCartoKey(
+  "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+);
+const DARK_TILES = withCartoKey(
+  "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+);
 
 /** An explicit override wins over theme-following, in both themes. */
 const OVERRIDE = process.env.NEXT_PUBLIC_MAP_TILE_URL;

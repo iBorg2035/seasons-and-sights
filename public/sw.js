@@ -33,21 +33,33 @@ self.addEventListener("activate", (event) =>
 // the computer could read off where the last one had been. Never stored here.
 const NEVER_CACHE = ["/api/places"];
 
+// Answers about the world right now. Cache-first is right for hashed assets
+// (a new build is a new filename) and for destination data that changes with
+// the seasons, but for these it meant "Weather right now" showed whatever was
+// saved on the previous visit — hours or days old — while the fresh answer
+// only went into the cache for next time. Network first; the saved copy is
+// for when there is no network.
+const NETWORK_FIRST = ["/api/weather", "/api/fx"];
+
+function inPaths(pathname, paths) {
+  return paths.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (NEVER_CACHE.some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`))) {
-    return;
-  }
+  if (inPaths(url.pathname, NEVER_CACHE)) return;
 
   // Documents go to the network first, falling back to cache only when the
   // request actually fails. Belt and braces alongside the versioned cache
   // above: even if a stale worker somehow survives, it can no longer serve a
   // stale page to someone who has signal. Hashed assets keep the fast path —
   // their filenames change when their contents do, so a hit is never stale.
-  const documentFirst = req.mode === "navigate";
+  // Live data (NETWORK_FIRST) has no such guarantee, so it goes the slow way.
+  const liveData = inPaths(url.pathname, NETWORK_FIRST);
+  const networkFirst = req.mode === "navigate" || liveData;
 
   event.respondWith(
     (async () => {
@@ -61,7 +73,14 @@ self.addEventListener("fetch", (event) => {
           return res;
         })
         .catch(() => cached);
-      if (documentFirst) return (await network) || cached;
+      if (networkFirst) {
+        const res = await network;
+        // An upstream hiccup (a 502, a rate limit) mustn't hide yesterday's
+        // forecast when one is saved — that is what cache-first used to
+        // guarantee for these. A page keeps the server's own error response.
+        if (liveData && res && !res.ok && cached) return cached;
+        return res || cached;
+      }
       return cached || network;
     })()
   );

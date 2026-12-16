@@ -9,7 +9,7 @@ import {
 import { xai } from "@ai-sdk/xai";
 import { buildSystemPrompt } from "@/lib/assistant/system";
 import { createAssistantTools } from "@/lib/assistant/tools";
-import type { TripContextPayload } from "@/lib/assistant/types";
+import { parseTripContext } from "@/lib/assistant/trip-context";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { requireAssistantAccess } from "@/lib/assistant/access";
 
@@ -40,30 +40,6 @@ const ACCESS_MESSAGES = {
   forbidden: "The assistant is in limited testing.",
   throttled: "Too many assistant requests — give it a minute.",
 };
-
-function parseTripContext(raw: unknown): TripContextPayload | null {
-  if (!raw || typeof raw !== "object") return null;
-  const t = raw as Record<string, unknown>;
-  if (!Array.isArray(t.stops)) return null;
-  const stops = t.stops
-    .map((s) => {
-      if (!Array.isArray(s) || s.length < 2) return null;
-      const id = String(s[0] ?? "");
-      const duration = Number(s[1]);
-      if (!id || !Number.isFinite(duration)) return null;
-      return [id, duration] as [string, number];
-    })
-    .filter((s): s is [string, number] => s != null);
-  return {
-    id: typeof t.id === "string" ? t.id : undefined,
-    name: typeof t.name === "string" ? t.name : undefined,
-    start: Number.isFinite(Number(t.start)) ? Number(t.start) : 0,
-    stops,
-    interests: Array.isArray(t.interests)
-      ? (t.interests.filter((i) => typeof i === "string") as TripContextPayload["interests"])
-      : undefined,
-  };
-}
 
 export async function POST(req: Request) {
   const access = await requireAssistantAccess(rateLimit, ACCESS_MESSAGES);

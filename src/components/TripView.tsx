@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -22,13 +28,14 @@ import {
 import { useAuth } from "@/lib/contexts/auth-context";
 import {
   upsertRemoteTrip,
-  deleteRemoteTrip,
   type SavedTrip,
 } from "@/lib/supabase/trips";
 import { SyncBadge } from "@/components/SyncBadge";
+import { useObservedHeight } from "@/lib/use-observed-height";
 import { ShareTripButton } from "@/components/ShareTripButton";
 import { InviteEditorDialog } from "@/components/InviteEditorDialog";
 import { leaveSharedTrip } from "@/lib/supabase/collaborate";
+import { deleteTripFromCloud } from "@/lib/supabase/trip-deletions";
 import { applySuggestedStops } from "@/lib/assistant/suggested-stops";
 import { RouteSection } from "@/components/RouteSection";
 import { StopsSection } from "@/components/StopsSection";
@@ -297,6 +304,21 @@ export function TripView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, trip?.name]);
 
+  // The trip's bar sticks just below the site header rather than at the very
+  // top, where the header (z-[1000], also sticky) covered its first row — so
+  // Save, Discard and ⋯ vanished as soon as the page scrolled, and a click
+  // aimed at Save landed on the header's Calendar link. Both bars wrap on
+  // narrow screens, so their heights are measured, not assumed.
+  const barRef = useRef<HTMLDivElement>(null);
+  const siteHeaderHeight = useObservedHeight(
+    () => document.querySelector<HTMLElement>("[data-site-header]"),
+    []
+  );
+  const barHeight = useObservedHeight(() => barRef.current, [loaded]);
+  // Where a section's heading should land: just under both bars. Unmeasured
+  // (0) means no layout yet, so keep the old fixed guess.
+  const stickyOffset = barHeight ? siteHeaderHeight + barHeight + 8 : 0;
+
   // Scroll-spy: highlight the section currently in view.
   useEffect(() => {
     const sections = SECTIONS.map((s) => document.getElementById(s.id)).filter(
@@ -316,14 +338,14 @@ export function TripView({
         }
       },
       {
-        // Anchor near the sticky bar's bottom (~offset for both rows).
-        rootMargin: "-140px 0px -55% 0px",
+        // Anchor at the bottom of both sticky bars.
+        rootMargin: `-${stickyOffset || 140}px 0px -55% 0px`,
         threshold: [0, 0.25, 0.5, 1],
       }
     );
     sections.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [loaded, trip?.stops.length]);
+  }, [loaded, trip?.stops.length, stickyOffset]);
 
   // Close the ⋯ menu on outside click / escape.
   const menuRef = useRef<HTMLDivElement>(null);
@@ -486,10 +508,12 @@ export function TripView({
     // Held receipt photos too: they're just as much this trip's data.
     clearTripData(trip.id);
     if (user && (!ownerId || ownerId === user.id)) {
-      void deleteRemoteTrip(trip.id);
-      // trip_records has no FK to trips (a journal write can race ahead of the
-      // trip's own upsert), so nothing cascades — the rows must go explicitly.
-      void deleteRemoteRecords(trip.id);
+      // Leaves the deletion marker too, so other devices that still have
+      // this trip drop it instead of uploading it again.
+      deleteTripFromCloud(user.id, {
+        id: trip.id,
+        updatedAt: saved?.updatedAt ?? trip.updatedAt,
+      });
     }
     // Clear the now-stale active pointer; /trips will repair it on arrival
     // via ensureActiveTripId if other trips remain.
@@ -534,11 +558,25 @@ export function TripView({
   };
 
   return (
-    <div className="min-h-screen">
-      {/* Sticky bar */}
-      <div className="sticky top-0 z-20 border-b border-slate-200 bg-white">
-        {/* Row 1: identity + actions */}
-        <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-2.5">
+    <div
+      className="min-h-screen"
+      style={
+        stickyOffset
+          ? ({ "--trip-sticky-offset": `${stickyOffset}px` } as CSSProperties)
+          : undefined
+      }
+    >
+      {/* Sticky bar, pinned under the site header. */}
+      <div
+        ref={barRef}
+        data-trip-bar
+        className="sticky z-20 border-b border-slate-200 bg-white"
+        style={{ top: siteHeaderHeight }}
+      >
+        {/* Row 1: identity + actions. On a phone the actions take a line of
+            their own: in one line they pushed the name to nothing and the ⋯
+            menu (Duplicate, Delete) off the edge of the screen. */}
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
           <Link
             href="/trips"
             className="flex-none text-sm font-medium text-slate-500 transition hover:text-slate-800"
@@ -575,7 +613,7 @@ export function TripView({
               {trip.name}
             </button>
           )}
-          <div className="flex flex-none items-center gap-2">
+          <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto sm:flex-none">
             <SyncBadge />
             {/* Saving is explicit now, so whether there are pending changes is
                 the most important state on this page — and it changes without
@@ -593,10 +631,12 @@ export function TripView({
                 <span aria-hidden className="text-xs font-medium text-amber-700">
                   Unsaved
                 </span>
+                {/* Phones: in the ⋯ menu instead, which always offers it
+                    while there are unsaved changes. */}
                 <button
                   type="button"
                   onClick={handleDiscard}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100"
+                  className="hidden rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100 sm:inline-block"
                 >
                   Discard
                 </button>
@@ -616,7 +656,8 @@ export function TripView({
                 setNameDraft(trip.name);
                 setRenaming(true);
               }}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+              // Phones: tap the trip name, which does the same thing.
+              className="hidden rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100 sm:inline-block"
             >
               Rename
             </button>
@@ -660,6 +701,17 @@ export function TripView({
                       Discard unsaved changes
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setNameDraft(trip.name);
+                      setRenaming(true);
+                    }}
+                    className="block w-full px-4 py-2 text-left text-sm text-slate-700 transition hover:bg-slate-50 sm:hidden"
+                  >
+                    Rename trip
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -731,13 +783,10 @@ export function TripView({
           </p>
         )}
         <TripCopilot
-          trip={{
-            id: trip.id,
-            name: trip.name,
-            start: trip.start,
-            stops: trip.stops,
-            interests: trip.interests,
-          }}
+          // The whole working copy, not a hand-picked subset: the subset left
+          // out the mode and dates, so the co-pilot judged a trip locked in for
+          // July on this month's weather. TripCopilot picks what it sends.
+          trip={trip}
           // Into the working copy, not storage: the co-pilot's suggestion
           // becomes an ordinary unsaved edit, so Save commits it and Discard
           // undoes it like anything typed by hand.
@@ -747,7 +796,7 @@ export function TripView({
             return added;
           }}
         />
-        <section id="route" className="scroll-mt-32">
+        <section id="route" className="scroll-mt-[var(--trip-sticky-offset,8rem)]">
           <h2 className="mb-4 text-lg font-semibold text-slate-900">Route</h2>
           <RouteSection
             trip={trip}
@@ -764,7 +813,7 @@ export function TripView({
           />
         </section>
 
-        <section id="stops" className="scroll-mt-32">
+        <section id="stops" className="scroll-mt-[var(--trip-sticky-offset,8rem)]">
           {/* TripModeToggle does its own confirming, so this passes
               alreadyConfirmed; switchMode holds the rest of the logic. */}
           <TripModeToggle
@@ -789,14 +838,14 @@ export function TripView({
           />
         </section>
 
-        <section id="prep" className="scroll-mt-32">
+        <section id="prep" className="scroll-mt-[var(--trip-sticky-offset,8rem)]">
           <h2 className="mb-4 text-lg font-semibold text-slate-900">
             Pre-departure prep
           </h2>
           <PrepSection trip={trip} />
         </section>
 
-        <section id="nearby" className="scroll-mt-32">
+        <section id="nearby" className="scroll-mt-[var(--trip-sticky-offset,8rem)]">
           <h2 className="mb-4 text-lg font-semibold text-slate-900">
             Nearby right now
           </h2>
@@ -806,7 +855,7 @@ export function TripView({
           <NearbySection key={trip.id} trip={trip} />
         </section>
 
-        <section id="map" className="scroll-mt-32">
+        <section id="map" className="scroll-mt-[var(--trip-sticky-offset,8rem)]">
           <h2 className="mb-4 text-lg font-semibold text-slate-900">Map</h2>
           <MapSection trip={trip} />
         </section>

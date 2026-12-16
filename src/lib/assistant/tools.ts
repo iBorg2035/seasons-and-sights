@@ -22,12 +22,22 @@ const sightTypeSchema = z.enum([
   "wildlife",
 ]);
 
+const dayStamp = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
+
 const tripContextSchema = z.object({
   id: z.string().optional(),
   name: z.string().optional(),
   start: z.number().int().min(0).max(12),
   stops: z.array(z.tuple([z.string(), z.number()])),
   interests: z.array(sightTypeSchema).optional(),
+  mode: z
+    .enum(["planning", "booked"])
+    .optional()
+    .describe('"booked" = judge each stop by its real dates in bookedDates'),
+  bookedDates: z
+    .array(z.object({ start: dayStamp, end: dayStamp }).nullable())
+    .optional()
+    .describe("Arrival/departure per stop, index-aligned with stops; null = no dates yet"),
 });
 
 export function createAssistantTools(tripContext?: TripContextPayload | null) {

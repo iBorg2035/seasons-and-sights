@@ -11,6 +11,7 @@ import {
   estimateTripCost,
   estimateSpendSoFar,
   formatLegStay,
+  formatTripLength,
   formatUsd,
   legDays,
 } from "@/lib/season";
@@ -90,9 +91,17 @@ export function RouteSection({
   // tripDateRanges, not legDateRanges: a booked trip must show the dates the
   // user committed, not ones re-derived from its start month.
   const ranges = tripDateRanges(trip, legs, now);
-  const active = findActiveLeg(ranges, now);
+  // A trip with no start month is planned from the current month, so its
+  // first leg "began" on the 1st — two weeks ago, mid-month. Those dates are a
+  // planning aid, not a claim the traveler has left: a brand-new trip said
+  // "You're in Chiang Mai — day 15 of 31, ~$581 spent so far". Only dates
+  // someone actually chose — locked in, or a start month they picked — can
+  // put a trip under way.
+  const datesAreReal = isBooked(trip) || !isFlexible;
+  const active = datesAreReal ? findActiveLeg(ranges, now) : null;
   const health = assessTripHealth(legs, {
-    isFlexibleStart: isFlexible,
+    // Locked-in dates aren't an estimate, whatever the start month says.
+    isFlexibleStart: !datesAreReal,
     interests: trip.interests,
   });
   const interests = trip.interests ?? [];
@@ -108,7 +117,7 @@ export function RouteSection({
    * Computed unconditionally, unlike `spendSoFar` above: a finished trip is
    * exactly when this comparison is most worth seeing.
    */
-  const estimatedToDate = estimateSpendSoFar(legs, ranges, now);
+  const estimatedToDate = datesAreReal ? estimateSpendSoFar(legs, ranges, now) : 0;
   // Reservations count as money spent — you paid it — but are shown apart from
   // logged expenses so it's clear which is a booking and which is day-to-day.
   // Without this, anyone who records a hotel as a reservation would have to
@@ -147,13 +156,13 @@ export function RouteSection({
       : [...interests, type];
     onInterestsChange(next);
   }
-  const totalMonths = legs.reduce((sum, l) => sum + l.months.length, 0);
   const totalDays = legs.reduce((sum, l) => sum + legDays(l), 0);
   // Booked trips are measured in real nights; a month count would round a
-  // 29-night trip across three stops up to "3 months".
+  // 29-night trip across three stops up to "3 months". Planned trips in the
+  // months they were planned in — not the months each stay touches.
   const tripLength = isBooked(trip)
     ? `${totalDays} day${totalDays === 1 ? "" : "s"}`
-    : `${totalMonths} month${totalMonths === 1 ? "" : "s"}`;
+    : formatTripLength(totalDays);
   const fitSummary = legs.every((l) => l.fit >= 80)
     ? "Every stop lands in dry season"
     : legs.some((l) => l.fit < 50)

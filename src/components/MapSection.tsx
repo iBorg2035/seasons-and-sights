@@ -3,6 +3,7 @@
 import {
   fitQuality,
   formatLegStay,
+  formatTripLength,
   legDays,
   MONTH_NAMES,
   SEASON_META,
@@ -20,7 +21,6 @@ export function MapSection({ trip }: { trip: SavedTripLite }) {
   const start = resolveStartMonth(trip.start);
   const legs = tripSlimLegs(trip);
   const ranges = tripDateRanges(trip, legs);
-  const totalMonths = legs.reduce((sum, l) => sum + l.months.length, 0);
   const totalDays = legs.reduce((sum, l) => sum + legDays(l), 0);
   const firstRange = ranges.find((r) => r != null);
 
@@ -88,7 +88,7 @@ export function MapSection({ trip }: { trip: SavedTripLite }) {
             </>
           ) : (
             <>
-              {totalMonths} month{totalMonths === 1 ? "" : "s"} · starting{" "}
+              {formatTripLength(totalDays)} · starting{" "}
               {MONTH_NAMES[start - 1]}
             </>
           )}

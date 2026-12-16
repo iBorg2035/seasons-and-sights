@@ -6,6 +6,7 @@ import { PACKING_ENTITY } from "@/lib/packing-progress";
 import { FX_ENTITY } from "@/lib/fx";
 import { TRAVELER_ENTITY } from "@/lib/travelers";
 import { PLAN_ENTITY } from "@/lib/day-plan";
+import { TRIP_DELETION_ENTITY } from "@/lib/trip-deletions";
 
 /**
  * Every per-trip record entity, in one place.
@@ -33,3 +34,11 @@ export const ALL_TRIP_ENTITIES = [
   TRAVELER_ENTITY,
   PLAN_ENTITY,
 ] as const;
+
+/**
+ * Record entities that belong to the account rather than to one trip, kept in
+ * a bucket that is not a trip id. Never part of "a trip's data" — wiping one
+ * trip must not touch them — but still personal, so sign-out clears them.
+ * Every *_ENTITY is in exactly one of the two lists; the test enforces it.
+ */
+export const ACCOUNT_ENTITIES = [TRIP_DELETION_ENTITY] as const;

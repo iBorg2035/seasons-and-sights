@@ -2,6 +2,8 @@ import type { SightType, TravelInfo } from "@/types";
 import {
   climateForMonth,
   crowdForMonth,
+  formatTripLength,
+  legDays,
   type ClimateRegion,
   type ItineraryLeg,
 } from "@/lib/season";
@@ -135,7 +137,11 @@ export function assessTripHealth<R extends TripHealthRegion>(
   });
   const crowds = clampScore(avg(crowdScores));
 
-  const totalMonths = allMonths.length;
+  // How long the trip lasts, not how many calendar months it touches: after a
+  // week-long stop every later stay starts mid-month and touches two, which
+  // doubled the count and flagged a five-month trip as a "long route".
+  const totalDays = legs.reduce((sum, leg) => sum + legDays(leg), 0);
+  const totalMonths = totalDays / 30;
   const pacePenalty =
     Math.max(0, legs.length - 4) * 5 + Math.max(0, totalMonths - 6) * 4;
   const pace = clampScore(100 - pacePenalty);
@@ -174,7 +180,13 @@ export function assessTripHealth<R extends TripHealthRegion>(
     warnings.push({
       severity: "info",
       title: "Long route",
-      detail: `${totalMonths} months total. Budget, visas, insurance, and onward tickets may need extra planning.`,
+      // In days for locked-in dates (their legs carry real nights and no
+      // planned months), the way the route header measures a booked trip.
+      detail: `${
+        legs.every((leg) => leg.durationMonths == null && leg.days != null)
+          ? `${totalDays} days`
+          : formatTripLength(totalDays)
+      } total. Budget, visas, insurance, and onward tickets may need extra planning.`,
     });
   }
 
