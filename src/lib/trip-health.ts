@@ -125,7 +125,12 @@ export function assessTripHealth<R extends TripHealthRegion>(
     };
   }
 
-  const weather = clampScore(avg(legs.map((leg) => leg.fit)));
+  // Only dated stops have weather to judge. An undated one (a locked-in trip
+  // still being filled in) has a fit of 0, which counted as the worst weather
+  // possible and dragged the score down for a stop with no dates at all.
+  const weather = clampScore(
+    avg(legs.filter((leg) => leg.months.length > 0).map((leg) => leg.fit))
+  );
   const allMonths = legs.flatMap((leg) =>
     leg.months.map((month) => ({ leg, month }))
   );

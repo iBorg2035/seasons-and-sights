@@ -4,15 +4,18 @@ import Link from "next/link";
 import type { Season } from "@/types";
 import type { SlimRegion } from "@/data/regions-slim";
 import { getSlimRegion } from "@/data/regions-slim";
-import type { SavedTripLite } from "@/lib/saved-trips";
+import { isBooked, type SavedTripLite } from "@/lib/saved-trips";
 import {
   MONTH_NAMES_LONG,
   climateForMonth,
   formatTripLength,
+  legDays,
   monthsToDays,
   wrapMonth,
+  type DateRange,
 } from "@/lib/season";
-import { isFlexibleStart, resolveStartMonth } from "@/lib/trip-plan";
+import { isFlexibleStart, resolveStartMonth, tripDateRanges } from "@/lib/trip-plan";
+import { tripSlimLegs } from "@/lib/trip-plan-slim";
 
 /**
  * Season → brand hex used for the card's gradient header and the proportional
@@ -25,6 +28,13 @@ const SEASON_HEX: Record<Season, string> = {
 };
 
 const NEUTRAL_GRADIENT = "linear-gradient(135deg, #94a3b8, #cbd5e1)";
+
+/** A locked-in stop with no dates yet: no season to colour it by. */
+const UNDATED_HEX = "#cbd5e1"; // slate-300
+
+function fmtDate(d: Date): string {
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
 
 /** Coarse relative-time label with no date library. */
 function relativeTime(ts?: number): string {
@@ -44,9 +54,12 @@ function relativeTime(ts?: number): string {
 
 interface StopSegment {
   duration: number;
-  season: Season;
+  /** null for a locked-in stop that has no dates yet. */
+  season: Season | null;
   region?: SlimRegion;
 }
+
+const segmentHex = (s: StopSegment) => (s.season ? SEASON_HEX[s.season] : UNDATED_HEX);
 
 export function TripCard({ trip, active }: { trip: SavedTripLite; active: boolean }) {
   // A trip with a flexible start has no fixed departure; colour by the current
@@ -59,21 +72,39 @@ export function TripCard({ trip, active }: { trip: SavedTripLite; active: boolea
   // total directly would leave it fractional after any sub-month stay, and
   // `region.months[9.47]` is undefined — so every stop after the first
   // week-long one would silently render as "shoulder".
+  // A locked-in trip is described by its dates: when it starts, how many
+  // days, and the season of each stay's real months. Walking it from its start
+  // month (unset → this month) labelled a 12-day July trip "Flexible ·
+  // 1 month" and coloured it by December's weather.
+  const lockedLegs = isBooked(trip) ? tripSlimLegs(trip) : null;
+  const lockedRanges = lockedLegs ? tripDateRanges(trip, lockedLegs) : null;
+  const plannedLength = new Map(trip.stops);
+
   let cursor = startMonth;
-  const segments: StopSegment[] = trip.stops.map(([id, duration]) => {
-    const region = getSlimRegion(id);
-    const season = region
-      ? climateForMonth(region, wrapMonth(Math.round(cursor))).season
-      : "shoulder";
-    cursor += duration;
-    return { duration, season, region };
-  });
+  const segments: StopSegment[] = lockedLegs
+    ? lockedLegs.map((leg) => {
+        const dated = leg.months.length > 0;
+        return {
+          // An undated stop keeps its planned share of the bar, in grey.
+          duration: dated ? legDays(leg) / 30 : (plannedLength.get(leg.region.id) ?? 0),
+          season: dated ? climateForMonth(leg.region, leg.months[0]).season : null,
+          region: leg.region,
+        };
+      })
+    : trip.stops.map(([id, duration]) => {
+        const region = getSlimRegion(id);
+        const season = region
+          ? climateForMonth(region, wrapMonth(Math.round(cursor))).season
+          : "shoulder";
+        cursor += duration;
+        return { duration, season, region };
+      });
 
   const totalDuration = trip.stops.reduce((sum, [, d]) => sum + d, 0);
 
   // Header gradient: from the first 1-2 stops' seasons. Falls back to a neutral
   // slate gradient when there are no stops (or the first region is missing).
-  const colors = segments.slice(0, 2).map((s) => SEASON_HEX[s.season]);
+  const colors = segments.slice(0, 2).map(segmentHex);
   const headerGradient =
     colors.length > 0
       ? `linear-gradient(135deg, ${colors[0]}, ${colors[colors.length - 1]})`
@@ -87,16 +118,24 @@ export function TripCard({ trip, active }: { trip: SavedTripLite; active: boolea
         .filter((c): c is string => Boolean(c))
     )
   );
-  const startLabel = isFlexibleStart(trip.start)
-    ? "Flexible"
-    : MONTH_NAMES_LONG[trip.start - 1];
   const metaParts: string[] = [];
   if (countries.length) metaParts.push(countries.join(" · "));
-  metaParts.push(startLabel);
-  if (totalDuration > 0) {
-    // Stays are stored as fractional months (a week is 7/30), so the raw sum
-    // printed "2.2333333333333334 months".
-    metaParts.push(formatTripLength(monthsToDays(totalDuration)));
+  if (lockedLegs && lockedRanges) {
+    const earliest = lockedRanges.reduce<DateRange | null>(
+      (first, r) => (r && (!first || r.start < first.start) ? r : first),
+      null
+    );
+    metaParts.push(earliest ? `From ${fmtDate(earliest.start)}` : "Dates not set");
+    // The real days, as the trip page counts a locked-in trip.
+    const days = lockedLegs.reduce((sum, leg) => sum + legDays(leg), 0);
+    if (days > 0) metaParts.push(`${days} day${days === 1 ? "" : "s"}`);
+  } else {
+    metaParts.push(isFlexibleStart(trip.start) ? "Flexible" : MONTH_NAMES_LONG[trip.start - 1]);
+    if (totalDuration > 0) {
+      // Stays are stored as fractional months (a week is 7/30), so the raw sum
+      // printed "2.2333333333333334 months".
+      metaParts.push(formatTripLength(monthsToDays(totalDuration)));
+    }
   }
 
   return (
@@ -129,7 +168,7 @@ export function TripCard({ trip, active }: { trip: SavedTripLite; active: boolea
                 key={i}
                 style={{
                   flexGrow: seg.duration,
-                  backgroundColor: SEASON_HEX[seg.season],
+                  backgroundColor: segmentHex(seg),
                 }}
               />
             ))}

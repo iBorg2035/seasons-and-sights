@@ -14,6 +14,7 @@ import {
   climateForMonth,
   formatStay,
   SEASON_META,
+  UNDATED_STOP,
   WEEK_MONTHS,
 } from "@/lib/season";
 import { tripSlimLegs } from "@/lib/trip-plan-slim";
@@ -173,6 +174,38 @@ export function StopsSection({
   const rangeByRegion = new Map(
     legs.map((l, k) => [l.region.id, legRanges[k] ?? null])
   );
+  // Reservations whose stop isn't on the trip any more — removed here or on
+  // another device, or a destination retired from the data. They are still
+  // money spent, so they stay on the page, where they can be edited or
+  // deleted, instead of counting toward "spent" from nowhere. Adding the stop
+  // back files them under it again; so does discarding the removal.
+  const shownIds = new Set(resolved.map((s) => s.region.id));
+  const stranded = [...reservationsByRegion].filter(([regionId]) => !shownIds.has(regionId));
+  const strandedSection =
+    stranded.length > 0 ? (
+      <section aria-labelledby="stranded-reservations" className="mt-4 space-y-3">
+        <div>
+          <h3 id="stranded-reservations" className="text-sm font-semibold text-slate-800">
+            Reservations for removed stops
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Still counted as spent. Add the stop back to file them under it
+            again, or delete any you&apos;ve cancelled.
+          </p>
+        </div>
+        {stranded.map(([regionId, list]) => (
+          <ReservationsBlock
+            key={regionId}
+            tripId={trip.id}
+            regionId={regionId}
+            reservations={list}
+            title={getSlimRegion(regionId)?.name ?? "A removed stop"}
+            canAdd={false}
+            onChanged={(rid) => onReservationChanged?.(rid)}
+          />
+        ))}
+      </section>
+    ) : null;
 
   const booked = isBooked(trip);
   // Advisory only — gaps and overlaps are both legitimate (going home in
@@ -197,6 +230,7 @@ export function StopsSection({
             + Add a destination
           </button>
         </div>
+        {strandedSection}
         {adding && (
           <AddStopsDialog
             existingIds={trip.stops.map(([id]) => id)}
@@ -244,11 +278,14 @@ export function StopsSection({
         const { region } = s;
         const leg = legByRegion.get(region.id);
         const isOpen = !collapsedIds.has(region.id);
-        const season = leg
-          ? climateForMonth(region, leg.months[0]).season
-          : "shoulder";
-        const fitLabel = leg ? fitQuality(leg.fit).label : "";
+        // A locked-in trip's stop with no dates yet has no season to judge:
+        // its fit of 0 read as "Wet — risky".
+        const undated = !!leg && leg.months.length === 0;
+        const season =
+          leg && !undated ? climateForMonth(region, leg.months[0]).season : "shoulder";
+        const fitLabel = undated ? UNDATED_STOP.label : leg ? fitQuality(leg.fit).label : "";
         const meta = SEASON_META[season];
+        const chipClass = undated ? UNDATED_STOP.chip : meta.chip;
 
         return (
           <li
@@ -283,7 +320,7 @@ export function StopsSection({
                 </span>
               </span>
               <span
-                className={`flex-none rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.chip}`}
+                className={`flex-none rounded-full border px-2 py-0.5 text-xs font-semibold ${chipClass}`}
               >
                 {fitLabel || meta.short}
               </span>
@@ -421,6 +458,8 @@ export function StopsSection({
         );
       })}
     </ul>
+
+    {strandedSection}
 
     <button
       type="button"

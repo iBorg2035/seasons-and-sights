@@ -44,7 +44,7 @@ import { MapSection } from "@/components/MapSection";
 import { NearbySection } from "@/components/NearbySection";
 import { TripCopilot } from "@/components/TripCopilot";
 import { TripModeToggle } from "@/components/TripModeToggle";
-import { legDateRanges } from "@/lib/season";
+import { legDateRanges, rangesFromToday } from "@/lib/season";
 import {
   resolveStartMonth,
   seedBookedDates,
@@ -421,7 +421,10 @@ export function TripView({
         // dates — yielding zero-length stays and no reorder, instead of the
         // derived plan we mean to commit.
         const legs = tripSlimLegs(t);
-        const ranges = legDateRanges(resolveStartMonth(t.start), legs);
+        // From today at the earliest: a trip planned from this month starts
+        // on the 1st, and committing that mid-month booked the first stop
+        // from weeks ago — the trip then read as already under way.
+        const ranges = rangesFromToday(legDateRanges(resolveStartMonth(t.start), legs));
         const seeded = seedBookedDates(t.stops, legs, ranges);
         t.stops = seeded.stops;
         t.bookedDates = seeded.bookedDates;

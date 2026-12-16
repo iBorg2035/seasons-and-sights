@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useState } from "react";
 import { render, cleanup, fireEvent } from "@testing-library/react";
 import { ExpenseSection } from "@/components/ExpenseSection";
@@ -13,8 +13,15 @@ import { listExpenses, saveExpense } from "@/lib/expenses";
 
 const base = { day: "2026-08-12", amountCents: 984, category: "food" } as const;
 
-beforeEach(() => localStorage.clear());
-afterEach(cleanup);
+beforeEach(() => {
+  localStorage.clear();
+  // Deleting asks first (below); these tests are about which row goes.
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 /** Re-reads storage on every change, exactly as the journal page does. */
 function Harness() {
@@ -69,5 +76,25 @@ describe("deleting one of two identical expenses", () => {
         b.getAttribute("aria-label")?.startsWith("Delete")
       )
     ).toHaveLength(1);
+  });
+});
+
+// Regression: one tap deleted an expense for good — no confirm, no undo —
+// unlike journal entries and reservations, and the delete syncs everywhere.
+describe("deleting an expense", () => {
+  it("asks first, naming the amount", () => {
+    saveExpense("t1", base, 1_000_000);
+    render(<Harness />);
+    fireEvent.click(document.querySelector('button[aria-label^="Delete"]')!);
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/^Delete the \$9\.84 expense\?/));
+  });
+
+  it("keeps the expense when you cancel", () => {
+    vi.mocked(window.confirm).mockReturnValue(false);
+    const kept = saveExpense("t1", base, 1_000_000)!;
+    render(<Harness />);
+    fireEvent.click(document.querySelector('button[aria-label^="Delete"]')!);
+    expect(listExpenses("t1").map((e) => e.id)).toEqual([kept.id]);
+    expect(document.querySelectorAll('button[aria-label^="Delete"]')).toHaveLength(1);
   });
 });

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { addTraveler } from "@/lib/travelers";
+import { addTraveler, removeTraveler } from "@/lib/travelers";
 import { savePlanItem } from "@/lib/day-plan";
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import {
@@ -105,6 +105,20 @@ describe("buildExportPayload", () => {
     const trip = createTrip("Split", { start: 3, stops: [["peru-cusco", 1]] })!;
     addTraveler(trip.id, "Ana");
     expect(buildExportPayload().travelers[trip.id].map((t) => t.name)).toEqual(["Ana"]);
+  });
+
+  // Regression: removed travelers were left out, so an expense they paid or
+  // shared — which still names them — had no name in the user's own copy.
+  it("keeps removed travelers, flagged, so their expenses still have a name", () => {
+    const trip = createTrip("Split", { start: 3, stops: [["peru-cusco", 1]] })!;
+    addTraveler(trip.id, "Ana");
+    const cy = addTraveler(trip.id, "Cy");
+    if (!cy.ok) throw new Error(cy.error);
+    expect(removeTraveler(trip.id, cy.traveler.id, 0).ok).toBe(true);
+
+    const people = buildExportPayload().travelers[trip.id];
+    expect(people.map((t) => t.name)).toEqual(["Ana", "Cy"]);
+    expect(people.find((t) => t.name === "Cy")?.removedAt).toEqual(expect.any(Number));
   });
 
   it("includes day-by-day plans", () => {

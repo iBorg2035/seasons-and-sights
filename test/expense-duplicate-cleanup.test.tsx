@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useState } from "react";
 import { render, cleanup, fireEvent, screen } from "@testing-library/react";
 import { ExpenseSection } from "@/components/ExpenseSection";
@@ -26,8 +26,15 @@ import { act } from "@testing-library/react";
 
 const lunch = { day: "2026-08-06", amountCents: 800, category: "food" } as const;
 
-beforeEach(() => localStorage.clear());
-afterEach(cleanup);
+beforeEach(() => {
+  localStorage.clear();
+  // Deleting an expense asks first; yes, here.
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function Harness() {
   const [expenses, setExpenses] = useState(() => listExpenses("t1"));

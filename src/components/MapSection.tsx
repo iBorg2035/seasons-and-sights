@@ -1,12 +1,11 @@
 "use client";
 
 import {
-  fitQuality,
   formatLegStay,
   formatTripLength,
   legDays,
+  legQuality,
   MONTH_NAMES,
-  SEASON_META,
 } from "@/lib/season";
 import { resolveStartMonth, tripDateRanges } from "@/lib/trip-plan";
 import { tripSlimLegs } from "@/lib/trip-plan-slim";
@@ -44,12 +43,11 @@ export function MapSection({ trip }: { trip: SavedTripLite }) {
       <div className="rounded-2xl border border-slate-200 bg-white p-4">
         <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-100">
           {legs.map((leg) => {
-            const q = fitQuality(leg.fit);
-            const meta = SEASON_META[q.season];
+            const q = legQuality(leg);
             return (
               <div
                 key={leg.region.id}
-                className={`${meta.dot}`}
+                className={`${q.dot}`}
                 style={{ flexGrow: legDays(leg) }}
                 title={`${leg.region.name} · ${q.label}`}
               />
@@ -63,7 +61,7 @@ export function MapSection({ trip }: { trip: SavedTripLite }) {
               className="flex items-center gap-2 text-xs text-slate-600"
             >
               <span
-                className={`h-2.5 w-2.5 flex-none rounded-full ${SEASON_META[fitQuality(leg.fit).season].dot}`}
+                className={`h-2.5 w-2.5 flex-none rounded-full ${legQuality(leg).dot}`}
                 aria-hidden
               />
               <span className="font-medium text-slate-800">
@@ -71,11 +69,16 @@ export function MapSection({ trip }: { trip: SavedTripLite }) {
               </span>
               <span className="text-slate-400">·</span>
               <span>
-                {ranges[i] ? fmtDate(ranges[i]!.start) : "Dates TBD"} —{" "}
-                {leg.months
-                  .map((m) => MONTH_NAMES[m - 1])
-                  .join("/")}{" "}
-                ({formatLegStay(leg)})
+                {leg.months.length === 0 ? (
+                  // A locked-in stop with no dates: no months, no length yet.
+                  "Dates TBD"
+                ) : (
+                  <>
+                    {ranges[i] ? fmtDate(ranges[i]!.start) : "Dates TBD"} —{" "}
+                    {leg.months.map((m) => MONTH_NAMES[m - 1]).join("/")} (
+                    {formatLegStay(leg)})
+                  </>
+                )}
               </span>
             </li>
           ))}
