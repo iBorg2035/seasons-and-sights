@@ -94,9 +94,12 @@ export function NearbySection({ trip }: { trip: SavedTripLite }) {
 
   const load = useCallback(
     async (force: boolean) => {
-      if (lat == null || lng == null) return;
+      // Taken first, so even a load with nowhere to search supersedes one
+      // still out for a place that's gone.
       const ticket = ++latestLoad.current;
+      if (lat == null || lng == null) return;
       const superseded = () => ticket !== latestLoad.current;
+      const startedAt = Date.now();
       const key = nearbyCacheKey(lat, lng, category, radiusM);
       const cached = readNearbyCache(key);
 
@@ -120,8 +123,11 @@ export function NearbySection({ trip }: { trip: SavedTripLite }) {
           error?: string;
         };
         if (superseded()) {
-          // Still right for its own spot and category, so keep it for later.
-          if (res.ok && data.configured !== false) {
+          // Still right for its own spot and category, so keep it for later —
+          // unless a newer answer for the same one is already saved (two
+          // refreshes in a row): the older list mustn't replace it as fresh.
+          const saved = readNearbyCache(key);
+          if (res.ok && data.configured !== false && (!saved || saved.ts < startedAt)) {
             writeNearbyCache(key, { places: data.places ?? [], ts: Date.now(), center: { lat, lng }, radiusM });
           }
           return;

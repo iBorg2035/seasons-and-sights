@@ -91,3 +91,25 @@ describe("switching category while a lookup is out", () => {
     expect(readNearbyCache(coffeeKey)?.places.map((p) => p.name)).toEqual(["Old Coffee"]);
   });
 });
+
+// Review finding: a superseded answer was saved unconditionally, so after two
+// refreshes in a row the older list replaced the newer one, stamped as fresh.
+describe("two refreshes in a row", () => {
+  it("never let the older answer replace the newer one, on screen or saved", async () => {
+    const net = slowNetwork();
+    vi.stubGlobal("fetch", net.fetch);
+    render(<NearbySection trip={trip} />);
+    await waitFor(() => expect(net.calls).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    await waitFor(() => expect(net.calls).toHaveLength(2));
+    expect(net.calls[1].url).toBe(net.calls[0].url);
+
+    await act(async () => net.calls[1].answer("New Coffee"));
+    await screen.findByText("New Coffee");
+    await act(async () => net.calls[0].answer("Old Coffee"));
+
+    expect(screen.queryByText("Old Coffee")).toBeNull();
+    const coffeeKey = Object.keys(localStorage).find((k) => k.includes(",coffee,"))!;
+    expect(readNearbyCache(coffeeKey)?.places.map((p) => p.name)).toEqual(["New Coffee"]);
+  });
+});

@@ -1,10 +1,12 @@
 "use client";
 
 import {
+  earliestRange,
   formatLegStay,
   formatTripLength,
   legDays,
   legQuality,
+  monthsToDays,
   MONTH_NAMES,
 } from "@/lib/season";
 import { resolveStartMonth, tripDateRanges } from "@/lib/trip-plan";
@@ -21,7 +23,14 @@ export function MapSection({ trip }: { trip: SavedTripLite }) {
   const legs = tripSlimLegs(trip);
   const ranges = tripDateRanges(trip, legs);
   const totalDays = legs.reduce((sum, l) => sum + legDays(l), 0);
-  const firstRange = ranges.find((r) => r != null);
+  // The earliest dated stay, as the route header and trip card say: dates
+  // can be entered out of order.
+  const firstRange = earliestRange(ranges);
+  // An undated stop still takes its planned share of the bar, in grey, so
+  // every stop shows (as on the trip card) — its real length is zero days.
+  const plannedDays = new Map(trip.stops.map(([id, months]) => [id, monthsToDays(months)]));
+  const barDays = (leg: (typeof legs)[number]) =>
+    leg.months.length > 0 ? legDays(leg) : (plannedDays.get(leg.region.id) ?? 0);
 
   if (legs.length === 0) {
     return (
@@ -48,7 +57,7 @@ export function MapSection({ trip }: { trip: SavedTripLite }) {
               <div
                 key={leg.region.id}
                 className={`${q.dot}`}
-                style={{ flexGrow: legDays(leg) }}
+                style={{ flexGrow: barDays(leg) }}
                 title={`${leg.region.name} · ${q.label}`}
               />
             );

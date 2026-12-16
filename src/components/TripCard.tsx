@@ -12,7 +12,7 @@ import {
   legDays,
   monthsToDays,
   wrapMonth,
-  type DateRange,
+  earliestRange,
 } from "@/lib/season";
 import { isFlexibleStart, resolveStartMonth, tripDateRanges } from "@/lib/trip-plan";
 import { tripSlimLegs } from "@/lib/trip-plan-slim";
@@ -78,16 +78,21 @@ export function TripCard({ trip, active }: { trip: SavedTripLite; active: boolea
   // 1 month" and coloured it by December's weather.
   const lockedLegs = isBooked(trip) ? tripSlimLegs(trip) : null;
   const lockedRanges = lockedLegs ? tripDateRanges(trip, lockedLegs) : null;
-  const plannedLength = new Map(trip.stops);
+  const lockedLegById = new Map(lockedLegs?.map((leg) => [leg.region.id, leg]));
 
   let cursor = startMonth;
   const segments: StopSegment[] = lockedLegs
-    ? lockedLegs.map((leg) => {
-        const dated = leg.months.length > 0;
+    ? // Walks the stops, not the legs: a destination retired from the data has
+      // no leg, and would otherwise drop off the bar while the badge counts it.
+      trip.stops.map(([id, duration]) => {
+        const leg = lockedLegById.get(id);
+        if (!leg || leg.months.length === 0) {
+          // Undated (or unknown): its planned share of the bar, in grey.
+          return { duration, season: null, region: leg?.region ?? getSlimRegion(id) };
+        }
         return {
-          // An undated stop keeps its planned share of the bar, in grey.
-          duration: dated ? legDays(leg) / 30 : (plannedLength.get(leg.region.id) ?? 0),
-          season: dated ? climateForMonth(leg.region, leg.months[0]).season : null,
+          duration: legDays(leg) / 30,
+          season: climateForMonth(leg.region, leg.months[0]).season,
           region: leg.region,
         };
       })
@@ -121,10 +126,7 @@ export function TripCard({ trip, active }: { trip: SavedTripLite; active: boolea
   const metaParts: string[] = [];
   if (countries.length) metaParts.push(countries.join(" · "));
   if (lockedLegs && lockedRanges) {
-    const earliest = lockedRanges.reduce<DateRange | null>(
-      (first, r) => (r && (!first || r.start < first.start) ? r : first),
-      null
-    );
+    const earliest = earliestRange(lockedRanges);
     metaParts.push(earliest ? `From ${fmtDate(earliest.start)}` : "Dates not set");
     // The real days, as the trip page counts a locked-in trip.
     const days = lockedLegs.reduce((sum, leg) => sum + legDays(leg), 0);

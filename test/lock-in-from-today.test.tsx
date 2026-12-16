@@ -86,3 +86,29 @@ describe("locking in a trip with no start month", () => {
     expect(screen.queryByText(/— day\s*15\s*of/)).toBeNull();
   });
 });
+
+// Review finding: shifting every stay to start today also moved the plans of
+// people who had picked this month — maybe already travelling, as planned,
+// since the 1st. Only a trip with no start month starts today, and the
+// confirm says so before anything is committed.
+describe("locking in a trip whose start month was picked", () => {
+  it("keeps the plan's dates, from the 1st of that month", async () => {
+    const trip = createTrip("December", { start: 12, stops: [["thailand-chiangmai", 1]] })!;
+    render(<TripView tripId={trip.id} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Lock in dates" }))[0]);
+    expect(screen.queryByText(/dates start today/)).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Lock in dates" }).at(-1)!);
+    expect(await screen.findByText("From Dec 1, 2026")).toBeTruthy();
+  });
+});
+
+describe("the lock-in confirm for a trip with no start month", () => {
+  it("says the dates start today, before anything is committed", async () => {
+    const trip = createTrip("Fresh", { start: 0, stops: [["thailand-chiangmai", 1]] })!;
+    render(<TripView tripId={trip.id} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Lock in dates" }))[0]);
+    expect(
+      screen.getByText(/This trip has no start month, so its dates start today, Dec 15\. Each stop keeps its length\./)
+    ).toBeTruthy();
+  });
+});

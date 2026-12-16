@@ -44,12 +44,7 @@ import { MapSection } from "@/components/MapSection";
 import { NearbySection } from "@/components/NearbySection";
 import { TripCopilot } from "@/components/TripCopilot";
 import { TripModeToggle } from "@/components/TripModeToggle";
-import { legDateRanges, rangesFromToday } from "@/lib/season";
-import {
-  resolveStartMonth,
-  seedBookedDates,
-  wouldReorder,
-} from "@/lib/trip-plan";
+import { lockInRanges, seedBookedDates, wouldReorder } from "@/lib/trip-plan";
 import { tripSlimLegs } from "@/lib/trip-plan-slim";
 import { TRIP_RECORDS_EVENT } from "@/lib/trip-records";
 import { clearTripData } from "@/lib/local-user-data";
@@ -421,10 +416,9 @@ export function TripView({
         // dates — yielding zero-length stays and no reorder, instead of the
         // derived plan we mean to commit.
         const legs = tripSlimLegs(t);
-        // From today at the earliest: a trip planned from this month starts
-        // on the 1st, and committing that mid-month booked the first stop
-        // from weeks ago — the trip then read as already under way.
-        const ranges = rangesFromToday(legDateRanges(resolveStartMonth(t.start), legs));
+        // A trip with no start month starts today, not on a 1st already gone
+        // (see lockInRanges); the toggle's confirm says so beforehand.
+        const ranges = lockInRanges(t, legs);
         const seeded = seedBookedDates(t.stops, legs, ranges);
         t.stops = seeded.stops;
         t.bookedDates = seeded.bookedDates;

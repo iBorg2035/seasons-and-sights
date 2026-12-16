@@ -704,6 +704,17 @@ export function legQuality(leg: { months: readonly number[]; fit: number }): {
 }
 
 /**
+ * The range that starts first, whatever order the stops are in — dates can be
+ * entered out of order — or null if none is dated.
+ */
+export function earliestRange(ranges: readonly (DateRange | null)[]): DateRange | null {
+  return ranges.reduce<DateRange | null>(
+    (first, r) => (r && (!first || r.start < first.start) ? r : first),
+    null
+  );
+}
+
+/**
  * Planned ranges moved later, if need be, so the first starts no earlier than
  * today. Every stay keeps its length.
  *

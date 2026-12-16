@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { isBooked, type SavedTripLite } from "@/lib/saved-trips";
-import { wouldReorder } from "@/lib/trip-plan";
+import { isFlexibleStart, wouldReorder } from "@/lib/trip-plan";
 import { tripSlimLegs } from "@/lib/trip-plan-slim";
 
 /**
@@ -59,6 +59,13 @@ export function TripModeToggle({
   const reorders = confirming
     ? wouldReorder(trip.stops, tripSlimLegs(trip))
     : false;
+  // With no start month the dates start today rather than on the plan's 1st
+  // (lockInRanges) — said here, before anything is committed. Re-locking a
+  // trip that already has dates restores those instead.
+  const startsToday =
+    confirming && isFlexibleStart(trip.start) && !trip.bookedDates?.some((d) => d != null)
+      ? new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })
+      : null;
 
   return (
     <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5">
@@ -85,6 +92,12 @@ export function TripModeToggle({
             the dates this plan suggests. You can edit them afterwards, or
             switch back to planning at any time.
           </p>
+          {startsToday && (
+            <p className="text-sm text-slate-700">
+              This trip has no start month, so its dates start today,{" "}
+              {startsToday}. Each stop keeps its length.
+            </p>
+          )}
           {reorders && (
             <p className="text-sm font-medium text-amber-800">
               This will also reorder your stops into the sequence the planner

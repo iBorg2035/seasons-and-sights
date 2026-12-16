@@ -3,11 +3,12 @@
 import {
   findActiveLeg,
   climateForMonth,
+  earliestRange,
   legQuality,
+  monthsToDays,
   MONTH_NAMES,
   MONTH_NAMES_LONG,
   SIGHT_TYPE_META,
-  type DateRange,
   estimateTripCost,
   estimateSpendSoFar,
   formatLegStay,
@@ -176,10 +177,12 @@ export function RouteSection({
           : "Mostly good timing across the route";
   // A locked-in trip starts when its earliest stay does; its start month is
   // only used for planning, so "Flexible start" said nothing true about it.
-  const earliest = ranges.reduce<DateRange | null>(
-    (first, r) => (r && (!first || r.start < first.start) ? r : first),
-    null
-  );
+  const earliest = earliestRange(ranges);
+  // An undated stop still takes its planned share of the bar, in grey, so
+  // every stop shows (as on the trip card) — its real length is zero days.
+  const plannedDays = new Map(trip.stops.map(([id, months]) => [id, monthsToDays(months)]));
+  const barDays = (leg: (typeof legs)[number]) =>
+    leg.months.length > 0 ? legDays(leg) : (plannedDays.get(leg.region.id) ?? 0);
   const startText = isBooked(trip)
     ? earliest
       ? `From ${fmtDate(earliest.start)}`
@@ -281,7 +284,7 @@ export function RouteSection({
               <div
                 key={leg.region.id}
                 className={`${q.dot}`}
-                style={{ flexGrow: legDays(leg) }}
+                style={{ flexGrow: barDays(leg) }}
                 title={`${leg.region.name} · ${q.label}`}
               />
             );

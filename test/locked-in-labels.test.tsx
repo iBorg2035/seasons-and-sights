@@ -20,6 +20,7 @@ vi.mock("@/components/RouteMap", () => ({ RouteMap: () => null }));
 const { RouteSection } = await import("@/components/RouteSection");
 const { StopsSection } = await import("@/components/StopsSection");
 const { TripCard } = await import("@/components/TripCard");
+const { MapSection } = await import("@/components/MapSection");
 
 const NOW = new Date(2026, 11, 15, 12, 0, 0);
 
@@ -123,5 +124,65 @@ describe("the trip card of a locked-in trip", () => {
     // Cusco is dry in July and wet in December, when this test "runs".
     const { container } = render(<TripCard trip={july} active={false} />);
     expect(firstSegmentColour(container)).toBe("rgb(245, 158, 11)"); // dry amber
+  });
+});
+
+describe("the map section of a locked-in trip", () => {
+  it("lists a stop with no dates as 'Dates TBD', with no empty months or length", () => {
+    render(<MapSection trip={july} />);
+    const bangkok = screen.getByText("2. Bangkok").closest("li")!;
+    expect(bangkok.textContent).toContain("Dates TBD");
+    expect(bangkok.textContent).not.toMatch(/\(0d\)|—\s*\(/);
+    expect(bangkok.querySelector(".bg-slate-300")).toBeTruthy();
+  });
+});
+
+// Review findings: an undated stop had zero width in the route and map bars
+// (the trip card kept it), and the map took its "from" date from the first
+// stop in list order while the route and card used the earliest date.
+describe("every view of a locked-in trip", () => {
+  const segmentFor = (title: string) => document.querySelector<HTMLElement>(`[title="${title}"]`)!;
+
+  it("keeps an undated stop visible in the route and map timelines", () => {
+    render(<RouteSection trip={july} />);
+    expect(Number(segmentFor("Bangkok · Dates not set").style.flexGrow)).toBeGreaterThan(0);
+    cleanup();
+    render(<MapSection trip={july} />);
+    expect(Number(segmentFor("Bangkok · Dates not set").style.flexGrow)).toBeGreaterThan(0);
+  });
+
+  it("starts on the earliest date, even when stops were dated out of order", () => {
+    const outOfOrder: SavedTripLite = {
+      ...july,
+      name: "Out of order",
+      bookedDates: [
+        { start: "2027-03-10", end: "2027-03-20" },
+        { start: "2027-03-01", end: "2027-03-08" },
+      ],
+    };
+    render(<MapSection trip={outOfOrder} />);
+    expect(screen.getByText(/from Mar 1\b/)).toBeTruthy();
+    cleanup();
+    render(<RouteSection trip={outOfOrder} />);
+    expect(screen.getByText("From Mar 1, 2027")).toBeTruthy();
+    cleanup();
+    render(<TripCard trip={outOfOrder} active={false} />);
+    expect(screen.getByText(/From Mar 1, 2027/)).toBeTruthy();
+  });
+
+  it("keeps a destination retired from the data on the trip card's bar", () => {
+    const withRetired: SavedTripLite = {
+      ...july,
+      stops: [
+        ["peru-cusco", 1],
+        ["retired-destination", 1],
+        ["thailand-bangkok", 1],
+      ],
+      bookedDates: [{ start: "2027-07-03", end: "2027-07-15" }, null, null],
+    };
+    const { container } = render(<TripCard trip={withRetired} active={false} />);
+    expect(screen.getByText("3 stops")).toBeTruthy();
+    const segments = [...container.querySelectorAll<HTMLElement>("span")].filter((s) => s.style.flexGrow);
+    expect(segments).toHaveLength(3);
   });
 });
