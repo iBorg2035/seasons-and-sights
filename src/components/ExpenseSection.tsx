@@ -453,6 +453,11 @@ export function ExpenseSection({
   }
 
   function handleRemove(expense: Expense) {
+    // One tap used to delete it for good, unlike a journal entry or a
+    // reservation — and the delete syncs to every device.
+    if (!window.confirm(`Delete the ${describeAmount(expense)} expense? This can't be undone.`)) {
+      return;
+    }
     if (!removeExpense(tripId, expense.id)) {
       setError("Couldn't delete that expense.");
       return;

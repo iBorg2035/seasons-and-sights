@@ -37,6 +37,8 @@ export function ReservationsBlock({
   reservations,
   onChanged,
   onUseDates,
+  title = "Your booking",
+  canAdd = true,
 }: {
   tripId: string;
   regionId: string;
@@ -44,6 +46,11 @@ export function ReservationsBlock({
   onChanged: (id: string) => void;
   /** Offered when a stay's dates could fill this stop's arrive/leave pickers. */
   onUseDates?: (range: BookedRange) => void;
+  /** The card's heading. */
+  title?: string;
+  /** Off for a stop that's no longer on the trip: its bookings can be edited
+   *  or deleted, but new ones belong on a stop you're actually visiting. */
+  canAdd?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -196,8 +203,8 @@ export function ReservationsBlock({
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold text-slate-900">Your booking</h3>
-        {!open && (
+        <h3 className="font-semibold text-slate-900">{title}</h3>
+        {!open && canAdd && (
           <button
             type="button"
             onClick={() => setOpen(true)}

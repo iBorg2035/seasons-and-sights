@@ -674,6 +674,69 @@ export function fitQuality(fit: number): { season: Season; label: string } {
   return { season: "wet", label: "Wet — risky" };
 }
 
+/** How a stop with no dates yet is shown: there is no season to judge. */
+export const UNDATED_STOP = {
+  label: "Dates not set",
+  dot: "bg-slate-300",
+  chip: "bg-slate-50 text-slate-500 border-slate-200",
+} as const;
+
+/**
+ * A leg's season label and colours, for display.
+ *
+ * A locked-in trip's stop with no dates yet has no months, and bookedLegs
+ * gives it a fit of 0 — which fitQuality reads as "Wet — risky", the worst
+ * timing there is, for a stop that simply has no timing yet. It is shown as
+ * undated instead.
+ */
+export function legQuality(leg: { months: readonly number[]; fit: number }): {
+  label: string;
+  dot: string;
+  chip: string;
+  dated: boolean;
+} {
+  if (leg.months.length === 0) {
+    return { label: UNDATED_STOP.label, dot: UNDATED_STOP.dot, chip: UNDATED_STOP.chip, dated: false };
+  }
+  const q = fitQuality(leg.fit);
+  const meta = SEASON_META[q.season];
+  return { label: q.label, dot: meta.dot, chip: meta.chip, dated: true };
+}
+
+/**
+ * The range that starts first, whatever order the stops are in — dates can be
+ * entered out of order — or null if none is dated.
+ */
+export function earliestRange(ranges: readonly (DateRange | null)[]): DateRange | null {
+  return ranges.reduce<DateRange | null>(
+    (first, r) => (r && (!first || r.start < first.start) ? r : first),
+    null
+  );
+}
+
+/**
+ * Planned ranges moved later, if need be, so the first starts no earlier than
+ * today. Every stay keeps its length.
+ *
+ * For committing a plan. A trip with no start month — or this month picked —
+ * is planned from the 1st, so locking it in mid-month booked its first stop
+ * from two weeks ago, and the trip then read as already under way.
+ */
+export function rangesFromToday(ranges: DateRange[], now: Date = new Date()): DateRange[] {
+  if (ranges.length === 0) return ranges;
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const behind = Math.round(
+    (midnight(now).getTime() - midnight(ranges[0].start).getTime()) / MS_PER_DAY
+  );
+  if (behind <= 0) return ranges;
+  const later = (d: Date) => {
+    const out = new Date(d);
+    out.setDate(out.getDate() + behind);
+    return out;
+  };
+  return ranges.map((r) => ({ start: later(r.start), end: later(r.end) }));
+}
+
 /**
  * Booking.com dates for a stay.
  *

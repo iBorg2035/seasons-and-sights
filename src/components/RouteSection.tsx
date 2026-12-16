@@ -2,11 +2,12 @@
 
 import {
   findActiveLeg,
-  fitQuality,
   climateForMonth,
+  earliestRange,
+  legQuality,
+  monthsToDays,
   MONTH_NAMES,
   MONTH_NAMES_LONG,
-  SEASON_META,
   SIGHT_TYPE_META,
   estimateTripCost,
   estimateSpendSoFar,
@@ -163,11 +164,32 @@ export function RouteSection({
   const tripLength = isBooked(trip)
     ? `${totalDays} day${totalDays === 1 ? "" : "s"}`
     : formatTripLength(totalDays);
-  const fitSummary = legs.every((l) => l.fit >= 80)
-    ? "Every stop lands in dry season"
-    : legs.some((l) => l.fit < 50)
-      ? "Some stops hit wet weather — consider reordering"
-      : "Mostly good timing across the route";
+  // Judged on the stops that have dates: an undated one's fit of 0 read as
+  // "Some stops hit wet weather" on a locked-in trip still being filled in.
+  const datedLegs = legs.filter((l) => l.months.length > 0);
+  const fitSummary =
+    datedLegs.length === 0
+      ? "Add dates to see the seasons"
+      : datedLegs.every((l) => l.fit >= 80)
+        ? "Every stop lands in dry season"
+        : datedLegs.some((l) => l.fit < 50)
+          ? "Some stops hit wet weather — consider reordering"
+          : "Mostly good timing across the route";
+  // A locked-in trip starts when its earliest stay does; its start month is
+  // only used for planning, so "Flexible start" said nothing true about it.
+  const earliest = earliestRange(ranges);
+  // An undated stop still takes its planned share of the bar, in grey, so
+  // every stop shows (as on the trip card) — its real length is zero days.
+  const plannedDays = new Map(trip.stops.map(([id, months]) => [id, monthsToDays(months)]));
+  const barDays = (leg: (typeof legs)[number]) =>
+    leg.months.length > 0 ? legDays(leg) : (plannedDays.get(leg.region.id) ?? 0);
+  const startText = isBooked(trip)
+    ? earliest
+      ? `From ${fmtDate(earliest.start)}`
+      : "Dates not set yet"
+    : isFlexible
+      ? "Flexible start"
+      : `Starting ${MONTH_NAMES_LONG[start - 1]}`;
 
   return (
     <div className="space-y-5">
@@ -229,12 +251,11 @@ export function RouteSection({
       {/* Stop chips, colored by each leg's season fit */}
       <ol className="flex flex-wrap items-center gap-2">
         {legs.map((leg, i) => {
-          const q = fitQuality(leg.fit);
-          const meta = SEASON_META[q.season];
+          const q = legQuality(leg);
           return (
             <li key={leg.region.id} className="flex items-center gap-2">
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium ${meta.chip}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium ${q.chip}`}
               >
                 <span className="text-xs font-bold text-slate-400">
                   {i + 1}
@@ -258,13 +279,12 @@ export function RouteSection({
       <div>
         <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-100">
           {legs.map((leg) => {
-            const q = fitQuality(leg.fit);
-            const meta = SEASON_META[q.season];
+            const q = legQuality(leg);
             return (
               <div
                 key={leg.region.id}
-                className={`${meta.dot}`}
-                style={{ flexGrow: legDays(leg) }}
+                className={`${q.dot}`}
+                style={{ flexGrow: barDays(leg) }}
                 title={`${leg.region.name} · ${q.label}`}
               />
             );
@@ -274,7 +294,7 @@ export function RouteSection({
           {legs.map((leg, i) => (
             <span key={leg.region.id} className="inline-flex items-center gap-1.5">
               <span
-                className={`h-2 w-2 rounded-full ${SEASON_META[fitQuality(leg.fit).season].dot}`}
+                className={`h-2 w-2 rounded-full ${legQuality(leg).dot}`}
                 aria-hidden
               />
               {i + 1}. {leg.region.name}
@@ -411,6 +431,9 @@ export function RouteSection({
 
       {/* Start month + meta */}
       <div className="space-y-2">
+        {/* Planning only: a locked-in trip's dates are set stop by stop, and
+            picking a month here changed nothing on it. */}
+        {!isBooked(trip) && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium text-slate-800">
             Start month:
@@ -456,10 +479,9 @@ export function RouteSection({
             </span>
           )}
         </div>
+        )}
         <p className="text-sm text-slate-600">
-          <span className="font-medium text-slate-800">
-            {isFlexible ? "Flexible start" : `Starting ${MONTH_NAMES_LONG[start - 1]}`}
-          </span>{" "}
+          <span className="font-medium text-slate-800">{startText}</span>{" "}
           · {tripLength} total ·{" "}
           {fitSummary}
           {totalCost > 0 && <> · ~{formatUsd(totalCost)} estimated</>}
@@ -479,8 +501,7 @@ export function RouteSection({
       {/* Per-leg detail rows */}
       <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white">
         {legs.map((leg, i) => {
-          const q = fitQuality(leg.fit);
-          const meta = SEASON_META[q.season];
+          const q = legQuality(leg);
           const range = ranges[i];
           const end = range
             ? new Date(range.end.getTime() - 86400000)
@@ -501,15 +522,20 @@ export function RouteSection({
                 <p className="text-xs text-slate-500">
                   {range && end
                     ? `${fmtDate(range.start)} → ${fmtDate(end)}`
-                    : "Dates TBD"}{" · "}
-                  {leg.months
-                    .map((m) => climateForMonth(leg.region, m).season)
-                    .join("/")}{" "}
-                  season
+                    : "Dates TBD"}
+                  {leg.months.length > 0 && (
+                    <>
+                      {" · "}
+                      {leg.months
+                        .map((m) => climateForMonth(leg.region, m).season)
+                        .join("/")}{" "}
+                      season
+                    </>
+                  )}
                 </p>
               </div>
               <span
-                className={`flex-none rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.chip}`}
+                className={`flex-none rounded-full border px-2 py-0.5 text-xs font-semibold ${q.chip}`}
               >
                 {q.label}
               </span>

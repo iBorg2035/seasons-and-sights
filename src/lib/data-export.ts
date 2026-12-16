@@ -5,7 +5,7 @@ import { listReservations, type Reservation } from "@/lib/reservations";
 import { loadTicks } from "@/lib/checklist-progress";
 import { loadPacked } from "@/lib/packing-progress";
 import { loadRates } from "@/lib/fx";
-import { listTravelers, type Traveler } from "@/lib/travelers";
+import { listAllTravelers, type Traveler } from "@/lib/travelers";
 import { listPlan, type PlanItem } from "@/lib/day-plan";
 
 /**
@@ -92,7 +92,9 @@ export function buildExportPayload(now: Date = new Date()): ExportPayload {
     if (packedItems.length) packing[trip.id] = packedItems;
     const tripRates = loadRates(trip.id);
     if (Object.keys(tripRates).length) rates[trip.id] = tripRates;
-    const people = listTravelers(trip.id);
+    // Removed travelers too (flagged removedAt): expenses they paid or shared
+    // still name them, and the export is the record of those expenses.
+    const people = listAllTravelers(trip.id);
     if (people.length) travelers[trip.id] = people;
     const planned = listPlan(trip.id);
     if (planned.length) plan[trip.id] = planned;

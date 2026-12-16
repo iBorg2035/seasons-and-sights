@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SavedTripLite } from "@/lib/saved-trips";
 import { tripDateRanges } from "@/lib/trip-plan";
 import { tripSlimLegs } from "@/lib/trip-plan-slim";
@@ -87,9 +87,19 @@ export function NearbySection({ trip }: { trip: SavedTripLite }) {
   const lat = origin?.lat;
   const lng = origin?.lng;
 
+  // Each load takes a number; only the latest may touch the results. Switching
+  // category, radius or place while a slow request was out let the older
+  // answer land last — cafés listed under "Food", or a place you'd left.
+  const latestLoad = useRef(0);
+
   const load = useCallback(
     async (force: boolean) => {
+      // Taken first, so even a load with nowhere to search supersedes one
+      // still out for a place that's gone.
+      const ticket = ++latestLoad.current;
       if (lat == null || lng == null) return;
+      const superseded = () => ticket !== latestLoad.current;
+      const startedAt = Date.now();
       const key = nearbyCacheKey(lat, lng, category, radiusM);
       const cached = readNearbyCache(key);
 
@@ -112,6 +122,16 @@ export function NearbySection({ trip }: { trip: SavedTripLite }) {
           places?: NearbyPlace[];
           error?: string;
         };
+        if (superseded()) {
+          // Still right for its own spot and category, so keep it for later —
+          // unless a newer answer for the same one is already saved (two
+          // refreshes in a row): the older list mustn't replace it as fresh.
+          const saved = readNearbyCache(key);
+          if (res.ok && data.configured !== false && (!saved || saved.ts < startedAt)) {
+            writeNearbyCache(key, { places: data.places ?? [], ts: Date.now(), center: { lat, lng }, radiusM });
+          }
+          return;
+        }
 
         if (data.configured === false) {
           setStatus("off");
@@ -131,6 +151,7 @@ export function NearbySection({ trip }: { trip: SavedTripLite }) {
           radiusM,
         });
       } catch (err) {
+        if (superseded()) return;
         // Offline or upstream down. Anything previously seen for this exact
         // spot beats an error message, as long as we say how old it is.
         if (cached) {

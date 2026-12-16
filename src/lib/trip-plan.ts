@@ -6,6 +6,7 @@ import {
   monthOf,
   parseDay,
   planItinerary,
+  rangesFromToday,
   type ClimateRegion,
   type DateRange,
   type ItineraryLeg,
@@ -55,6 +56,26 @@ export function resolveStartMonth(
   now: Date = new Date()
 ): number {
   return isFlexibleStart(start) ? monthOf(now) : (start as number);
+}
+
+/**
+ * The dates locking in a plan commits, leg by leg (seedBookedDates then puts
+ * them on the stops).
+ *
+ * A start month someone picked is their plan, and is committed as it stands —
+ * a month already begun means the trip is under way, the same rule the trip
+ * page applies before locking in. With no start month, the plan is drawn from
+ * the 1st of this month only as a stand-in for "now", so mid-month that
+ * booked the first stop from weeks ago. Those dates start today instead, each
+ * stay keeping the length that was chosen for it.
+ */
+export function lockInRanges<R extends ClimateRegion>(
+  trip: Pick<SavedTripLite, "start">,
+  legs: ItineraryLeg<R>[],
+  now: Date = new Date()
+): DateRange[] {
+  const planned = legDateRanges(resolveStartMonth(trip.start, now), legs, now);
+  return isFlexibleStart(trip.start) ? rangesFromToday(planned, now) : planned;
 }
 
 /** Shortest stay the planner will accept, in months — a single day. */

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import { ExpenseSection } from "@/components/ExpenseSection";
 import { listExpenses, saveExpense } from "@/lib/expenses";
@@ -76,8 +76,13 @@ const summary = () =>
 beforeEach(() => {
   localStorage.clear();
   seed("t1");
+  // Deleting an expense asks first; yes, here.
+  vi.spyOn(window, "confirm").mockReturnValue(true);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("filtering the expense list", () => {
   it("uses the breakdown tiles as the category filter", () => {
