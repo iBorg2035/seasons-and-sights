@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { REGIONS, getRegion } from "@/data/regions";
-import { SeasonBadge } from "@/components/SeasonBadge";
+import { NowSeasonBadge } from "@/components/NowSeasonBadge";
 import { DestinationImage } from "@/components/DestinationImage";
 import { WeatherNow } from "@/components/WeatherNow";
 import { SightsList } from "@/components/SightsList";
@@ -12,12 +12,14 @@ import { RegionPlanner } from "@/components/RegionPlanner";
 import { TravelEssentials } from "@/components/TravelEssentials";
 import { TravelToolkit } from "@/components/TravelToolkit";
 import { AddToTripButton } from "@/components/AddToTripButton";
-import { getCurrentSeason, monthOf } from "@/lib/season";
+import { climateForMonth, monthOf } from "@/lib/season";
 import { SITE_URL } from "@/lib/site";
 import { TripadvisorRating } from "@/components/TripadvisorRating";
 
-// Regenerate each page in the background ~daily so the "current season"
-// badge and "now" marker stay accurate as the calendar month rolls over.
+// Regenerate each page in the background ~daily so the server-rendered
+// "current season" badge and "now" marker keep up as the month rolls over.
+// The browser still corrects both to the visitor's own month (useNowMonth):
+// the server runs on UTC, and a page can be up to a day old.
 export const revalidate = 86400;
 
 export function generateStaticParams() {
@@ -53,7 +55,11 @@ export default async function RegionPage({
   const region = getRegion(id);
   if (!region) notFound();
 
-  const current = getCurrentSeason(region);
+  const serverMonth = monthOf();
+  const seasons = Array.from(
+    { length: 12 },
+    (_, i) => climateForMonth(region, i + 1).season
+  );
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -113,7 +119,7 @@ export default async function RegionPage({
               · {region.continent}
             </p>
           </div>
-          <SeasonBadge season={current.season} suffix="now" />
+          <NowSeasonBadge seasons={seasons} serverMonth={serverMonth} />
         </div>
       </header>
 
@@ -130,7 +136,7 @@ export default async function RegionPage({
 
       <RegionPlanner
         region={region}
-        initialMonth={monthOf()}
+        serverMonth={serverMonth}
         weatherSlot={<WeatherNow lat={region.lat} lng={region.lng} />}
         mapSlot={<RegionMap region={region} />}
         sightsSlot={<SightsList sights={region.sights} />}

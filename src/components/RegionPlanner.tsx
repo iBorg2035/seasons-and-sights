@@ -9,7 +9,7 @@ import { ClimateChart } from "@/components/ClimateChart";
 import { PackingList } from "@/components/PackingList";
 import { BookingCard } from "@/components/BookingCard";
 import { GettingThere } from "@/components/GettingThere";
-import { useToday } from "@/lib/use-today";
+import { useNowMonth, useToday } from "@/lib/use-today";
 import {
   CROWD_META,
   MONTH_NAMES,
@@ -22,20 +22,26 @@ import {
 
 export function RegionPlanner({
   region,
-  initialMonth,
+  serverMonth,
   weatherSlot,
   mapSlot,
   sightsSlot,
 }: {
   region: Region;
-  /** Current month from the server, used as the initial selection and "now". */
-  initialMonth: number;
+  /** The month the server rendered as "now". The visitor's own month replaces
+   *  it once the browser knows it (see useNowMonth). */
+  serverMonth: number;
   weatherSlot: ReactNode;
   mapSlot: ReactNode;
   sightsSlot: ReactNode;
 }) {
-  const [month, setMonth] = useState(initialMonth);
-  const isNow = month === initialMonth;
+  // "Now" is the visitor's own month, and the selection follows it until the
+  // visitor picks a month: a page rendered on the server's last day of a
+  // month would otherwise keep showing that month as "now".
+  const nowMonth = useNowMonth(serverMonth);
+  const [picked, setPicked] = useState<number | null>(null);
+  const month = picked ?? nowMonth;
+  const isNow = month === nowMonth;
   const { season, note } = climateForMonth(region, month);
   const crowdMeta = CROWD_META[crowdForMonth(region, month)];
   const monthName = MONTH_NAMES_LONG[month - 1];
@@ -66,9 +72,9 @@ export function RegionPlanner({
         <SeasonStrip
           region={region}
           selectedMonth={month}
-          nowMonth={initialMonth}
+          nowMonth={nowMonth}
           eventMonths={eventMonths}
-          onSelectMonth={setMonth}
+          onSelectMonth={setPicked}
         />
 
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
@@ -114,7 +120,7 @@ export function RegionPlanner({
                   </span>
                   <div>
                     <button
-                      onClick={() => setMonth(e.month)}
+                      onClick={() => setPicked(e.month)}
                       className="text-left font-medium text-slate-900 hover:text-fuchsia-600"
                     >
                       {e.name}
