@@ -16,10 +16,10 @@ import { climateForMonth, monthOf } from "@/lib/season";
 import { SITE_URL } from "@/lib/site";
 import { TripadvisorRating } from "@/components/TripadvisorRating";
 
-// Regenerate each page in the background ~daily so the server-rendered
-// "current season" badge and "now" marker keep up as the month rolls over.
-// The browser still corrects both to the visitor's own month (useNowMonth):
-// the server runs on UTC, and a page can be up to a day old.
+// Regenerate each page in the background ~daily. The browser corrects "now"
+// (the season badge, the calendar's marker) to the visitor's own month
+// (useNowMonth), so this only limits how long the server's HTML, which
+// crawlers and the first paint see, can show the wrong month.
 export const revalidate = 86400;
 
 export function generateStaticParams() {

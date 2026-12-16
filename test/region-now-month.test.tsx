@@ -130,4 +130,24 @@ describe("a destination page opened in a new month", () => {
     expect(recoverable).toEqual([]);
     expect(container.textContent).toBe("Wet season now");
   });
+
+  // Review finding: the calendar moved on at its next click, the header badge
+  // never did, so an open tab could disagree about "now" after midnight.
+  it("moves the header badge and the calendar on together at midnight", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(2026, 9, 31, 23, 59, 30)); // 30 seconds before November
+    const badge = render(<NowSeasonBadge seasons={seasons} serverMonth={10} />);
+    render(<RegionPlanner {...plannerProps} />);
+    expect(badge.container.textContent).toBe("Shoulder season now");
+    expect(calendar(document).now).toEqual(["Oct"]);
+
+    // Nothing else happens on the page: midnight alone moves both on.
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(badge.container.textContent).toBe("Wet season now");
+    expect(calendar(document).now).toEqual(["Nov"]);
+    expect(calendar(document).selected).toEqual(["Nov"]);
+  });
 });
