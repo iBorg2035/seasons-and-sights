@@ -9,6 +9,7 @@ import { ClimateChart } from "@/components/ClimateChart";
 import { PackingList } from "@/components/PackingList";
 import { BookingCard } from "@/components/BookingCard";
 import { GettingThere } from "@/components/GettingThere";
+import { useToday } from "@/lib/use-today";
 import {
   CROWD_META,
   MONTH_NAMES,
@@ -38,7 +39,10 @@ export function RegionPlanner({
   const { season, note } = climateForMonth(region, month);
   const crowdMeta = CROWD_META[crowdForMonth(region, month)];
   const monthName = MONTH_NAMES_LONG[month - 1];
-  const { checkin, checkout } = datesForMonth(month);
+  // Counted from the visitor's own today, which the server can't know: until
+  // the browser takes over, the card shows a placeholder (see useToday).
+  const today = useToday();
+  const stay = today ? datesForMonth(month, today) : null;
 
   const events = region.events ?? [];
   const eventMonths = events.map((e) => e.month);
@@ -154,8 +158,8 @@ export function RegionPlanner({
           {weatherSlot}
           <BookingCard
             region={region}
-            checkin={checkin}
-            checkout={checkout}
+            checkin={stay?.checkin}
+            checkout={stay?.checkout}
             monthLabel={monthName}
           />
           {/* The same first-stop line the trip page uses, so the flight search

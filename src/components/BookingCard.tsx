@@ -15,8 +15,11 @@ export function BookingCard({
   onSetExactDates,
 }: {
   region: Region;
-  checkin: string;
-  checkout: string;
+  /** YYYY-MM-DD. Left out while the dates can't be known yet, in
+   *  server-rendered HTML (see useToday): the link then searches without
+   *  dates, so it still works before the page's scripts load. */
+  checkin?: string;
+  checkout?: string;
   /** e.g. "June" or "your booked dates" — describes why these dates. */
   monthLabel: string;
   /** Shown when the trip isn't on real dates yet. */
@@ -35,7 +38,17 @@ export function BookingCard({
       <h3 className="font-semibold text-slate-900">Stay here</h3>
       <p className="mt-1 text-sm text-slate-500">Dates set for {monthLabel}:</p>
       <p className="mt-0.5 text-sm font-medium text-slate-700">
-        {prettyDate(checkin)} → {prettyDate(checkout)} · 2 guests
+        {checkin && checkout ? (
+          <>
+            {prettyDate(checkin)} → {prettyDate(checkout)} · 2 guests
+          </>
+        ) : (
+          // Inside the same line, so nothing moves when the dates arrive.
+          <span
+            aria-hidden
+            className="inline-block h-3.5 w-56 max-w-full animate-pulse rounded bg-slate-100 align-middle"
+          />
+        )}
       </p>
       {region.dailyBudget && (
         <p className="mt-2 text-sm text-slate-500">
