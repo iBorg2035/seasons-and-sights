@@ -1,9 +1,27 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { formatDay, parseDay } from "@/lib/season";
+import { formatDay, monthOf, parseDay } from "@/lib/season";
 
-// The date is read on every render, so there's nothing to subscribe to. A page
-// left open past midnight picks up the new day on its next render.
-const subscribe = () => () => {};
+// Tells React to re-read the date at the visitor's next midnight, and when the
+// tab comes back into view (timers in background tabs can run late), so every
+// component showing "today" or "now" moves on together, even with no other
+// reason to re-render. React only re-renders if the day actually changed.
+function subscribe(onChange: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const untilMidnight = () => {
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    timer = setTimeout(() => {
+      onChange();
+      untilMidnight();
+    }, midnight.getTime() - now.getTime() + 1000);
+  };
+  untilMidnight();
+  document.addEventListener("visibilitychange", onChange);
+  return () => {
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", onChange);
+  };
+}
 const browserDay = () => formatDay(new Date());
 const serverDay = () => null;
 
@@ -22,4 +40,16 @@ const serverDay = () => null;
 export function useToday(): Date | null {
   const day = useSyncExternalStore(subscribe, browserDay, serverDay);
   return useMemo(() => (day ? parseDay(day) : null), [day]);
+}
+
+/**
+ * The visitor's own month, or `serverMonth` (the month the server rendered
+ * as "now") while the page is server-rendered and hydrated, so both agree.
+ * The server runs on UTC and regenerates a destination page once a day, so on
+ * the first day of a month its page can still say last month; the browser
+ * corrects it straight after hydrating.
+ */
+export function useNowMonth(serverMonth: number): number {
+  const today = useToday();
+  return today ? monthOf(today) : serverMonth;
 }

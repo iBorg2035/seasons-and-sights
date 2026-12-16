@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { getRegion } from "@/data/regions";
 import {
-  getCurrentSeason,
   seasonFitScore,
   bestMonths,
   climateForMonth,
@@ -24,12 +23,12 @@ const bangkok = getRegion("thailand-bangkok") as Region;
 const chiangmai = getRegion("thailand-chiangmai") as Region;
 const samui = getRegion("thailand-kohsamui") as Region;
 
-describe("getCurrentSeason", () => {
-  it("reads the climate for the given date's month", () => {
-    const june = new Date(2026, 5, 15); // June — Andean dry season peak
-    expect(getCurrentSeason(cusco, june).season).toBe("dry");
-    // Same month, the SE Asian monsoon is in full swing in Bangkok.
-    expect(getCurrentSeason(bangkok, june).season).toBe("wet");
+describe("climateForMonth", () => {
+  it("reads the climate for a month", () => {
+    // June: the Andean dry season peak...
+    expect(climateForMonth(cusco, 6).season).toBe("dry");
+    // ...while the SE Asian monsoon is in full swing in Bangkok.
+    expect(climateForMonth(bangkok, 6).season).toBe("wet");
   });
 
   it("carries through the month note", () => {

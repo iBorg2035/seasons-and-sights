@@ -17,7 +17,7 @@ import { RegionPlanner } from "@/components/RegionPlanner";
 const cusco = getRegion("peru-cusco")!;
 const props = {
   region: cusco,
-  initialMonth: 12,
+  serverMonth: 12,
   weatherSlot: null,
   mapSlot: null,
   sightsSlot: null,

@@ -112,14 +112,6 @@ export function climateForMonth(region: ClimateRegion, month: number): MonthClim
   return region.months[month] ?? { season: "shoulder" };
 }
 
-/** The climate entry for the current month. */
-export function getCurrentSeason(
-  region: ClimateRegion,
-  date: Date = new Date()
-): MonthClimate {
-  return climateForMonth(region, monthOf(date));
-}
-
 /** 0-100 desirability score for visiting a region in a given month. */
 export function seasonFitScore(region: ClimateRegion, month: number): number {
   switch (climateForMonth(region, month).season) {
