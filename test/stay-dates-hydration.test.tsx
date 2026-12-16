@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act } from "react";
 import { renderToString } from "react-dom/server";
 import { hydrateRoot, type Root } from "react-dom/client";
@@ -41,10 +41,23 @@ const placeholder = (root: ParentNode) => stayCard(root).querySelector(".animate
 const bookingLink = (root: ParentNode) =>
   new URL(root.querySelector<HTMLAnchorElement>('a[href*="booking.com"]')!.href);
 
+beforeEach(() => {
+  // The climate chart loads its data from /api/climate: keep it loading, so
+  // nothing updates after a test ends.
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+});
+
+// Testing Library only unmounts what it rendered, so the hydrated root is
+// unmounted here: also when an assertion fails partway through.
+let hydrated: Root | undefined;
+
 afterEach(() => {
+  if (hydrated) act(() => hydrated!.unmount());
+  hydrated = undefined;
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
 
@@ -59,9 +72,8 @@ describe("the Stay here card on a destination page", () => {
     document.body.append(container);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const recoverable: unknown[] = [];
-    let root!: Root;
     await act(async () => {
-      root = hydrateRoot(container, <RegionPlanner {...props} />, {
+      hydrated = hydrateRoot(container, <RegionPlanner {...props} />, {
         onRecoverableError: (error) => recoverable.push(error),
       });
     });
@@ -79,7 +91,6 @@ describe("the Stay here card on a destination page", () => {
       fireEvent.click(screen.getByRole("button", { name: /^Jul(y)?:/ }));
     });
     expect(container.textContent).toContain("July 10, 2027 → July 25, 2027 · 2 guests");
-    act(() => root.unmount());
   });
 
   it("leaves the dates out of the server's HTML, with a Booking.com link that still works", () => {
