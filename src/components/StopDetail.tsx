@@ -22,8 +22,8 @@ import {
   monthOf,
   MONTH_NAMES,
   MONTH_NAMES_LONG,
+  bookableStay,
   datesForMonth,
-  formatDay,
 } from "@/lib/season";
 import type { Sight, TravelToolkit as Toolkit } from "@/types";
 
@@ -349,11 +349,12 @@ export function StopDetail({
           Falls back to a month sample only outside a trip (the region page). */}
       {(() => {
         if (stayRange) {
+          const { checkin, checkout } = bookableStay(stayRange);
           return (
             <BookingCard
               region={region}
-              checkin={formatDay(stayRange.start)}
-              checkout={formatDay(stayRange.end)}
+              checkin={checkin}
+              checkout={checkout}
               monthLabel={stayLabel ?? "your stay"}
               onSetExactDates={onSetExactDates}
             />

@@ -146,9 +146,9 @@ export async function upsertRemoteTrip(userId: string, trip: SavedTrip): Promise
 
 /**
  * Delete a trip row from the cloud. Returns whether the delete landed;
- * failures surface on the sync badge. There are no delete tombstones, so a
- * failed remote delete means the row can reappear on the next sign-in merge —
- * surfacing the failure is what lets the user know to retry.
+ * failures surface on the sync badge. Call it via deleteTripFromCloud, which
+ * first leaves the deletion marker: without one, a failed delete here — or any
+ * other device that still had the trip — brought it back on the next sync.
  */
 export async function deleteRemoteTrip(id: string): Promise<boolean> {
   const sb = await getSupabase();
@@ -294,16 +294,48 @@ export async function fetchSharedTrip(token: string): Promise<{
  * Union local + remote by id with last-write-wins (newer `updatedAt` per id).
  * `toPush` are the trips whose local copy should be written to the cloud —
  * local-only trips and ones edited locally more recently than the remote copy.
+ *
+ * `deletedAt` (trip id → deletion time, from the deletion markers) is the only
+ * thing that removes a trip. A trip last edited at or before its deletion is
+ * dropped: from `merged` and the push list, reported in `dropped` if this
+ * device still had it, and in `toDelete` if the cloud still has it (a delete
+ * that failed, or a device that re-uploaded it before markers existed). A trip
+ * edited after its deletion wins and stays, the same rule mergeRecords applies
+ * to journal rows. Absence alone still never deletes anything.
  */
 export function mergeTrips(
   local: SavedTrip[],
-  remote: SavedTrip[]
-): { merged: SavedTrip[]; toPush: SavedTrip[] } {
+  remote: SavedTrip[],
+  deletedAt: ReadonlyMap<string, number> = new Map()
+): {
+  merged: SavedTrip[];
+  toPush: SavedTrip[];
+  /** Remote rows a deletion outranks — to be deleted from the cloud again. */
+  toDelete: SavedTrip[];
+  /** Ids of local trips removed because they were deleted elsewhere. */
+  dropped: string[];
+} {
+  const isDeleted = (t: SavedTrip) => {
+    const at = deletedAt.get(t.id);
+    return at !== undefined && (t.updatedAt ?? 0) <= at;
+  };
+
   const byId = new Map<string, SavedTrip>();
-  for (const r of remote) byId.set(r.id, r);
+  const deletedRemote: SavedTrip[] = [];
+  for (const r of remote) {
+    if (isDeleted(r)) deletedRemote.push(r);
+    else byId.set(r.id, r);
+  }
 
   const toPush: SavedTrip[] = [];
+  const dropped: string[] = [];
   for (const l of local) {
+    if (isDeleted(l)) {
+      // Unless another device edited it after the deletion: then the cloud's
+      // newer copy stays, and so must everything this device holds for it.
+      if (!byId.has(l.id)) dropped.push(l.id);
+      continue;
+    }
     const r = byId.get(l.id);
     // `>=` (not `>`): on a timestamp tie, keep the local copy and push it. This
     // matters for the degenerate updatedAt: 0 case (a malformed/legacy row),
@@ -319,5 +351,9 @@ export function mergeTrips(
   const merged = [...byId.values()].sort(
     (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
   );
-  return { merged, toPush };
+  // A cloud copy the deletion outranks goes — unless this device edited the
+  // trip after the deletion and is about to push it: deleting the row at the
+  // same moment as that upload would race it.
+  const toDelete = deletedRemote.filter((r) => !byId.has(r.id));
+  return { merged, toPush, toDelete, dropped };
 }

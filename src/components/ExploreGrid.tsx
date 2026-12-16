@@ -100,7 +100,9 @@ export function ExploreGrid() {
       </div>
 
       <div className="mb-6 flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
+        {/* Wraps inside its box: one row of every region was 610px wide, so
+            on a 390px phone the whole home page scrolled sideways. */}
+        <div className="inline-flex max-w-full flex-wrap rounded-xl border border-slate-200 bg-white p-1">
           {FILTERS.map((f) => (
             <button
               key={f.value}

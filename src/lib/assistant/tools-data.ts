@@ -7,6 +7,7 @@ import {
   bestMonths,
   climateForMonth,
   crowdForMonth,
+  formatDay,
   formatStay,
   MONTH_NAMES,
   planItinerary,
@@ -16,9 +17,11 @@ import {
 import {
   isFlexibleStart,
   resolveStartMonth,
+  tripDateRanges,
   tripLegs,
   tripToStops,
 } from "@/lib/trip-plan";
+import { isBooked } from "@/lib/saved-trips";
 import { packingList } from "@/lib/packing";
 import { assessTripHealth } from "@/lib/trip-health";
 import { visaCheckUrl, visaFor, type Passport } from "@/lib/visa";
@@ -237,10 +240,18 @@ function withSightTypes(id: string) {
 }
 
 function resolveTripLegs(trip: TripContextPayload) {
+  const legs = tripLegs(trip, withSightTypes);
+  const booked = isBooked(trip);
+  // Locked-in dates are the trip's real dates: its start is the first one, and
+  // nothing about it is an estimate — even when the start month was never set.
+  const ranges = booked ? tripDateRanges(trip, legs) : [];
+  const firstDated = ranges.find((r) => r != null);
   return {
-    legs: tripLegs(trip, withSightTypes),
-    start: resolveStartMonth(trip.start),
-    flexible: isFlexibleStart(trip.start),
+    legs,
+    ranges,
+    booked,
+    start: firstDated ? firstDated.start.getMonth() + 1 : resolveStartMonth(trip.start),
+    flexible: !booked && isFlexibleStart(trip.start),
   };
 }
 
@@ -272,7 +283,7 @@ export function assessTripFromContext(trip: TripContextPayload) {
     };
   }
 
-  const { legs, start, flexible } = resolveTripLegs(trip);
+  const { legs, ranges, booked, start, flexible } = resolveTripLegs(trip);
   const report = assessTripHealth(legs, {
     isFlexibleStart: flexible,
     interests: trip.interests,
@@ -280,13 +291,21 @@ export function assessTripFromContext(trip: TripContextPayload) {
 
   return {
     tripName: trip.name ?? "Untitled trip",
+    datesLockedIn: booked,
     startMonth: start,
     startMonthName: MONTH_NAMES[start - 1],
     flexibleStart: flexible,
-    route: legs.map((leg) => ({
+    route: legs.map((leg, i) => ({
       id: leg.region.id,
       name: leg.region.name,
       country: leg.region.country,
+      ...(booked
+        ? {
+            dates: ranges[i]
+              ? { arrive: formatDay(ranges[i]!.start), depart: formatDay(ranges[i]!.end) }
+              : null,
+          }
+        : {}),
       months: leg.months.map((m) => MONTH_NAMES[m - 1]),
       seasonFit: Math.round(leg.fit),
       seasons: leg.months.map((m) => climateForMonth(leg.region, m).season),

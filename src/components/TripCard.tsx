@@ -8,6 +8,8 @@ import type { SavedTripLite } from "@/lib/saved-trips";
 import {
   MONTH_NAMES_LONG,
   climateForMonth,
+  formatTripLength,
+  monthsToDays,
   wrapMonth,
 } from "@/lib/season";
 import { isFlexibleStart, resolveStartMonth } from "@/lib/trip-plan";
@@ -92,9 +94,9 @@ export function TripCard({ trip, active }: { trip: SavedTripLite; active: boolea
   if (countries.length) metaParts.push(countries.join(" · "));
   metaParts.push(startLabel);
   if (totalDuration > 0) {
-    metaParts.push(
-      `${totalDuration} ${totalDuration === 1 ? "month" : "months"}`
-    );
+    // Stays are stored as fractional months (a week is 7/30), so the raw sum
+    // printed "2.2333333333333334 months".
+    metaParts.push(formatTripLength(monthsToDays(totalDuration)));
   }
 
   return (

@@ -39,7 +39,7 @@ describe("the service worker cache name", () => {
 describe("serving a document", () => {
   it("prefers the network, so a live visitor cannot be served a stale page", () => {
     expect(sw).toMatch(/req\.mode\s*===\s*["']navigate["']/);
-    expect(sw).toMatch(/if \(documentFirst\) return \(await network\) \|\| cached/);
+    expect(sw).toMatch(/if \(networkFirst\) return \(await network\) \|\| cached/);
   });
 
   it("still falls back to cache, which is the whole point of having one", () => {
@@ -51,7 +51,7 @@ describe("serving a document", () => {
  * Runs the real sw.js against a stand-in for the worker's globals, so what is
  * asserted is what it does with a request, not how its source reads.
  */
-function loadWorker() {
+function loadWorker(saved: Record<string, Response> = {}) {
   const handlers: Record<string, (event: unknown) => void> = {};
   const puts: string[] = [];
   const self = {
@@ -63,32 +63,38 @@ function loadWorker() {
   };
   const caches = {
     open: async () => ({
-      match: async () => undefined,
+      match: async (req: { url: string }) => saved[req.url]?.clone(),
       put: async (req: { url: string }) => {
         puts.push(req.url);
       },
     }),
   };
-  let response = new Response("{}", { status: 200 });
-  const fetchStub = async () => response;
+  let response: Response | Error = new Response("{}", { status: 200 });
+  const fetchStub = async () => {
+    if (response instanceof Error) throw response;
+    return response;
+  };
   new Function("self", "caches", "fetch", sw)(self, caches, fetchStub);
 
-  async function request(url: string) {
+  async function request(url: string, mode = "cors") {
     let responded: Promise<unknown> | undefined;
     handlers.fetch({
-      request: { method: "GET", url, mode: "cors" },
+      request: { method: "GET", url, mode },
       respondWith: (p: Promise<unknown>) => {
         responded = p;
       },
     });
-    await responded;
+    const served = (await responded) as Response | undefined;
     await new Promise((r) => setTimeout(r, 0)); // let the cache write land
-    return { handled: responded !== undefined };
+    return {
+      handled: responded !== undefined,
+      body: served ? await served.text() : undefined,
+    };
   }
   return {
     request,
     puts,
-    respondWith: (r: Response) => {
+    respondWith: (r: Response | Error) => {
       response = r;
     },
   };
@@ -124,5 +130,49 @@ describe("what the offline cache keeps", () => {
   it("purges at sign-out the same paths it refuses to store", async () => {
     const { PRIVATE_CACHED_PATHS } = await import("@/lib/local-user-data");
     for (const path of PRIVATE_CACHED_PATHS) expect(sw).toContain(`"${path}"`);
+  });
+});
+
+describe("which copy a visitor sees", () => {
+  const WEATHER = "https://app.test/api/weather?lat=13.75&lng=100.5";
+  const saved = () => ({
+    [WEATHER]: new Response('{"temp":99}', { status: 200 }),
+    "https://app.test/api/fx?base=USD": new Response('{"rate":"old"}', { status: 200 }),
+    "https://app.test/api/climate?lat=-13.5&lng=-71.9": new Response('{"saved":true}'),
+    "https://app.test/trips": new Response("old page"),
+  });
+
+  // Regression: "Weather right now" rendered the copy saved on the previous
+  // visit — a planted 99°C showed while online — and the fresh reading only
+  // replaced it in the cache, for next time.
+  it("shows live weather from the network when there is one", async () => {
+    const worker = loadWorker(saved());
+    worker.respondWith(new Response('{"temp":31}', { status: 200 }));
+    expect((await worker.request(WEATHER)).body).toBe('{"temp":31}');
+  });
+
+  it("treats exchange rates as live too", async () => {
+    const worker = loadWorker(saved());
+    worker.respondWith(new Response('{"rate":"new"}', { status: 200 }));
+    expect((await worker.request("https://app.test/api/fx?base=USD")).body).toBe('{"rate":"new"}');
+  });
+
+  it("still shows the saved weather when offline", async () => {
+    const worker = loadWorker(saved());
+    worker.respondWith(new TypeError("Failed to fetch"));
+    expect((await worker.request(WEATHER)).body).toBe('{"temp":99}');
+  });
+
+  it("keeps the instant saved copy for seasonal destination data", async () => {
+    const worker = loadWorker(saved());
+    worker.respondWith(new Response('{"saved":false}', { status: 200 }));
+    const { body } = await worker.request("https://app.test/api/climate?lat=-13.5&lng=-71.9");
+    expect(body).toBe('{"saved":true}');
+  });
+
+  it("still serves pages from the network first", async () => {
+    const worker = loadWorker(saved());
+    worker.respondWith(new Response("new page"));
+    expect((await worker.request("https://app.test/trips", "navigate")).body).toBe("new page");
   });
 });

@@ -105,10 +105,9 @@ export function upsertRecord<T extends TripRecord>(
 /**
  * Delete a row by writing a tombstone in its place.
  *
- * `trips` has no tombstones, and `deleteRemoteTrip` documents the cost: a
- * failed remote delete lets the row reappear on the next merge. For a trip
- * that's rare and visible; for journal rows it would be routine — delete on
- * your phone, open the laptop, and it's back.
+ * Without one, a deleted row comes back from any device that still has it —
+ * delete on your phone, open the laptop, and it's back. Trips learned this
+ * the hard way and now leave deletion markers too (trip-deletions.ts).
  *
  * The tombstone keeps only id/timestamps. Dropping the payload means deleting
  * a diary entry actually discards its text rather than parking it in

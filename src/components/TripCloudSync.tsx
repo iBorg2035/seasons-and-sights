@@ -3,15 +3,19 @@
 import { useCallback, useEffect } from "react";
 import { useAuth } from "@/lib/contexts/auth-context";
 import {
+  deleteRemoteTrip,
   fetchRemoteTrips,
   upsertRemoteTrip,
   mergeTrips,
   type SavedTrip,
 } from "@/lib/supabase/trips";
+import { deleteRemoteRecords } from "@/lib/supabase/trip-records";
+import { syncTripDeletions } from "@/lib/supabase/trip-deletions";
 import {
   SAVED_TRIPS_KEY,
   notifySavedTripsChanged,
 } from "@/lib/saved-trips";
+import { clearTripData } from "@/lib/local-user-data";
 import { useRefreshOnFocus } from "@/lib/use-refresh-on-focus";
 import { sessionEpoch } from "@/lib/session-epoch";
 
@@ -28,9 +32,12 @@ import { sessionEpoch } from "@/lib/session-epoch";
  * wherever you land, not from the page you can only open once it has already
  * worked.
  *
- * Deliberately does not delete anything locally. mergeTrips treats absence as
- * "not seen here yet", not as a deletion, so a trip cleared on one device comes
- * back from the cloud rather than being erased everywhere.
+ * Absence is never read as deletion: a trip the cloud lacks is "not uploaded
+ * yet", so a bad or empty read can't erase anything. What removes a trip is an
+ * explicit deletion marker (see trip-deletions.ts), synced before the trips so
+ * the merge knows about every deletion made on any device. Without them, a trip
+ * deleted on one device was re-uploaded by the next one to sync and came back
+ * everywhere.
  */
 export function TripCloudSync() {
   const { user } = useAuth();
@@ -39,6 +46,9 @@ export function TripCloudSync() {
   const sync = useCallback(async () => {
     if (!userId) return;
     const epoch = sessionEpoch();
+    // Deletions first: they decide what the merge below may keep or re-upload.
+    const deletedAt = await syncTripDeletions(userId);
+    if (sessionEpoch() !== epoch) return;
     const remote = await fetchRemoteTrips();
     // Signed out while the read was in flight: writing now would put the
     // account's trips back on a device that was just cleared.
@@ -51,16 +61,27 @@ export function TripCloudSync() {
       // A corrupt store shouldn't block the cloud copy from arriving.
     }
 
-    const { merged, toPush } = mergeTrips(local, remote);
+    const { merged, toPush, toDelete, dropped } = mergeTrips(local, remote, deletedAt);
     try {
       localStorage.setItem(SAVED_TRIPS_KEY, JSON.stringify(merged));
       notifySavedTripsChanged();
+      // Deleted on another device: its diary, spending and held photos go
+      // too, exactly as when it is deleted here.
+      for (const id of dropped) clearTripData(id);
     } catch {
       // Quota or private mode — the merge is lost, but nothing is corrupted.
     }
 
     // Outside setState so StrictMode's double-invoke can't double-upload.
     for (const t of toPush) void upsertRemoteTrip(userId, t);
+    // Deleted, but still in the cloud: the original delete failed, or another
+    // device uploaded it again. Only the owner's rows — RLS would refuse
+    // anyone else's anyway, and a shared trip is not this account's to delete.
+    for (const t of toDelete) {
+      if (t.ownerId && t.ownerId !== userId) continue;
+      void deleteRemoteTrip(t.id);
+      void deleteRemoteRecords(t.id);
+    }
   }, [userId]);
 
   // Keyed on the id, not the user object: a token refresh swaps the object

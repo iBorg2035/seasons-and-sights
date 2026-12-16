@@ -292,6 +292,36 @@ export function formatStay(months: number): string {
   return `${days}d`;
 }
 
+/**
+ * A whole trip's length in words — "3 months", "2 months, 1 week", "10 days" —
+ * from its total days, in the 30-day months the planner sizes stays in.
+ *
+ * Summing the months each stop *touches* is not a length: after one week-long
+ * stop every later stay starts mid-month and touches two, so a 2-month-1-week
+ * trip read "5 months total". And the raw sum of stored durations is a float —
+ * the trip card printed "2.2333333333333334 months".
+ */
+export function formatTripLength(totalDays: number): string {
+  const days = Math.max(0, Math.round(totalDays));
+  const months = Math.floor(days / DAYS_PER_MONTH);
+  const rest = days - months * DAYS_PER_MONTH;
+  const parts: string[] = [];
+  if (months > 0) parts.push(`${months} month${months === 1 ? "" : "s"}`);
+  if (rest > 0) {
+    parts.push(
+      rest % 7 === 0
+        ? `${rest / 7} week${rest === 7 ? "" : "s"}`
+        : `${rest} day${rest === 1 ? "" : "s"}`
+    );
+  }
+  return parts.join(", ") || "0 days";
+}
+
+/** Planned months → days, at the same 30-day month as everything else here. */
+export function monthsToDays(months: number): number {
+  return Math.round(months * DAYS_PER_MONTH);
+}
+
 type LegLength = Pick<ItineraryLeg, "days" | "durationMonths" | "months">;
 
 /**
@@ -394,9 +424,10 @@ export function planItinerary<R extends ClimateRegion>(
         position: pos,
         months,
         fit,
-        // Only sub-month stays carry an explicit day count. A whole-month leg
-        // leaves it absent so estimateLegCost keeps using months.length × 30 —
-        // the same number, arrived at the same way as before this change.
+        // Only sub-month stays carry an explicit day count, so a whole-month
+        // trip keeps exactly the shape it always had. Lengths and costs come
+        // from durationMonths via legDays either way — never months.length,
+        // which counts the months a stay touches, not how long it lasts.
         ...(Number.isInteger(stop.durationMonths)
           ? {}
           : { days: Math.round(stop.durationMonths * DAYS_PER_MONTH) }),
@@ -511,11 +542,13 @@ export function bookedLegs<R extends ClimateRegion>(
 /**
  * Estimated cost of a single leg (daily budget × days).
  *
- * Booked legs carry a real day count; planning legs fall back to the nominal
- * 30-day month, so planning-mode totals are unchanged.
+ * Booked legs carry a real day count; planning legs are their planned length
+ * in 30-day months. Not `months.length`: once one stop is a week long, every
+ * later stay starts mid-month and touches two calendar months, and costing
+ * those as two months each priced a 2-month-1-week trip above a 3-month one.
  */
 export function estimateLegCost(leg: ItineraryLeg<ClimateRegion>): number {
-  const days = leg.days ?? leg.months.length * DAYS_PER_MONTH;
+  const days = legDays(leg);
   return ((leg.region as { dailyBudget?: number }).dailyBudget ?? 0) * days;
 }
 
@@ -646,6 +679,28 @@ export function fitQuality(fit: number): { season: Season; label: string } {
  * the traveller picks a month directly. If it's the current month, nudges out
  * ~2 weeks; otherwise the 10th of the next time that month comes around.
  */
+/**
+ * Booking.com dates for a stay: its own check-in and check-out, except that a
+ * check-in already in the past moves up to today.
+ *
+ * A planned stay in the current month starts on the 1st, and a trip with no
+ * start month is planned from the current month — so the first stop's link
+ * searched for a check-in two weeks ago. A stay that has already ended keeps
+ * its dates; there is nothing left of it to book.
+ */
+export function bookableStay(
+  range: DateRange,
+  now: Date = new Date()
+): { checkin: string; checkout: string } {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const underWay =
+    range.start.getTime() < today.getTime() && range.end.getTime() > today.getTime();
+  return {
+    checkin: formatDay(underWay ? today : range.start),
+    checkout: formatDay(range.end),
+  };
+}
+
 export function datesForMonth(
   month: number,
   from: Date = new Date(),

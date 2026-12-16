@@ -13,7 +13,7 @@ import {
   notifyTripRecordsChanged,
   recordsKey,
 } from "@/lib/trip-records";
-import { ALL_TRIP_ENTITIES } from "@/lib/trip-entities";
+import { ACCOUNT_ENTITIES, ALL_TRIP_ENTITIES } from "@/lib/trip-entities";
 import { migrateLegacyTicks } from "@/lib/checklist-progress";
 import {
   clearAllQueues,
@@ -33,6 +33,11 @@ import {
   fetchRemoteRecordsOrNull,
   pushRecords,
 } from "@/lib/supabase/trip-records";
+import {
+  DELETIONS_BUCKET,
+  TRIP_DELETION_ENTITY,
+  localTripDeletions,
+} from "@/lib/trip-deletions";
 
 /**
  * Everything personal this browser holds for whoever is signed in, and the
@@ -60,6 +65,9 @@ const PERSONAL_PREFIXES = [
   "seasons-nearby:",
   "seasons-checklist:",
   ...ALL_TRIP_ENTITIES.map((entity) => recordsKey(entity, "")),
+  // Account-level records, like the trip-deletion markers (flush sends them
+  // before this runs): they name this account's trips.
+  ...ACCOUNT_ENTITIES.map((entity) => recordsKey(entity, "")),
 ];
 
 /**
@@ -79,8 +87,13 @@ export async function flushToCloud(userId: string): Promise<boolean> {
 }
 
 async function flush(userId: string): Promise<boolean> {
+  // Before the early return below: deleting your last trip offline and then
+  // signing out leaves no trips, but a marker the cloud hasn't heard of — and
+  // without it the trip would come back at the next sign-in.
+  let ok = await flushDeletions(userId);
+
   const local = getSavedTrips() as SavedTrip[];
-  if (local.length === 0) return true;
+  if (local.length === 0) return ok;
 
   const remote = await fetchRemoteTripsOrNull();
   if (!remote) return false;
@@ -93,7 +106,6 @@ async function flush(userId: string): Promise<boolean> {
   // one. Only trips the cloud still has, plus never-synced local ones, go up.
   const pushable = local.filter((t) => remoteIds.has(t.id) || !t.ownerId);
 
-  let ok = true;
   const { toPush } = mergeTrips(pushable, remote);
   for (const t of toPush) ok = (await upsertRemoteTrip(userId, t)) && ok;
 
@@ -114,6 +126,16 @@ async function flush(userId: string): Promise<boolean> {
     }
   }
   return ok;
+}
+
+/** Send any trip-deletion markers the cloud doesn't have yet. */
+async function flushDeletions(userId: string): Promise<boolean> {
+  const localRows = localTripDeletions().filter(isWellFormed);
+  if (localRows.length === 0) return true;
+  const remoteRows = await fetchRemoteRecordsOrNull(DELETIONS_BUCKET, TRIP_DELETION_ENTITY);
+  if (!remoteRows) return false;
+  const { toPush } = mergeRecords(localRows, remoteRows);
+  return pushRecords(userId, DELETIONS_BUCKET, TRIP_DELETION_ENTITY, toPush);
 }
 
 /** A row the cloud can take: anything else would throw in toRow. */

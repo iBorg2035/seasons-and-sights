@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { ALL_TRIP_ENTITIES } from "@/lib/trip-entities";
+import { ACCOUNT_ENTITIES, ALL_TRIP_ENTITIES } from "@/lib/trip-entities";
 
 /**
  * Every place that acts on "all of a trip's data" must actually mean all of it.
@@ -29,7 +29,15 @@ describe("the entity list", () => {
     }
 
     expect(defined.size).toBeGreaterThan(0);
-    expect([...ALL_TRIP_ENTITIES].sort()).toEqual([...defined].sort());
+    // Each one classified exactly once: per trip, or account-wide (the
+    // trip-deletion markers, which must never be wiped with one trip's data).
+    const classified = [...ALL_TRIP_ENTITIES, ...ACCOUNT_ENTITIES];
+    expect(new Set(classified).size).toBe(classified.length);
+    expect(classified.sort()).toEqual([...defined].sort());
+  });
+
+  it("clears account-wide entities at sign-out too", () => {
+    expect(read("src/lib/local-user-data.ts")).toContain("ACCOUNT_ENTITIES.map(");
   });
 });
 

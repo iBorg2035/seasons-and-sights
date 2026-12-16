@@ -84,7 +84,12 @@ export default function RootLayout({
         <AuthProvider>
         <MigrationRunner />
         <TripCloudSync />
-        <header className="sticky top-0 z-[1000] border-b border-[var(--hairline)] bg-[var(--chrome)] backdrop-blur">
+        {/* data-site-header: the trip page pins its own bar just below this
+            one, at whatever height it has wrapped to. */}
+        <header
+          data-site-header
+          className="sticky top-0 z-[1000] border-b border-[var(--hairline)] bg-[var(--chrome)] backdrop-blur"
+        >
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
             <Link
               href="/"

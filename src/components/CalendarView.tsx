@@ -9,8 +9,7 @@ import {
   SAVED_TRIPS_EVENT,
 } from "@/lib/saved-trips";
 import { useAuth } from "@/lib/contexts/auth-context";
-import { deleteRemoteTrip } from "@/lib/supabase/trips";
-import { deleteRemoteRecords } from "@/lib/supabase/trip-records";
+import { deleteTripFromCloud } from "@/lib/supabase/trip-deletions";
 import { clearTripData } from "@/lib/local-user-data";
 import { eventsInMonthForRegions } from "@/data/events-slim";
 import {
@@ -151,9 +150,8 @@ export function CalendarView() {
     // held photos used to outlive a trip deleted from here.
     clearTripData(row.trip.id);
     if (user && (!row.trip.ownerId || row.trip.ownerId === user.id)) {
-      void deleteRemoteTrip(row.trip.id);
-      // trip_records has no FK to trips, so nothing cascades.
-      void deleteRemoteRecords(row.trip.id);
+      // With the deletion marker, so it doesn't come back from other devices.
+      deleteTripFromCloud(user.id, row.trip);
     }
   }
 

@@ -34,17 +34,26 @@ export function buildSystemPrompt(tripContext?: TripContextPayload | null): stri
       tripContext.start > 0
         ? MONTH_NAMES[tripContext.start - 1]
         : "flexible / unset";
+    // A locked-in trip is judged by its real dates. Its start month is often
+    // still "unset" — the dates replaced it — so printing that alone told the
+    // model to assume the current month.
+    const booked = tripContext.mode === "booked";
+    const stay = (id: string, d: number, i: number) => {
+      if (!booked) return `${id} (${d} mo)`;
+      const r = tripContext.bookedDates?.[i];
+      return r ? `${id} (${r.start} to ${r.end})` : `${id} (dates not set yet)`;
+    };
     lines.push(
       "",
       "Active trip context (the user is viewing this trip):",
       `- Name: ${tripContext.name ?? "Untitled trip"}`,
       `- Id: ${tripContext.id ?? "unknown"}`,
-      `- Start month: ${startLabel}`,
+      booked
+        ? "- Dates: locked in. Judge each stop by its own arrival and departure dates below, not by today's month."
+        : `- Start month: ${startLabel}`,
       `- Stops: ${
         tripContext.stops?.length
-          ? tripContext.stops
-              .map(([id, d]) => `${id} (${d} mo)`)
-              .join(", ")
+          ? tripContext.stops.map(([id, d], i) => stay(id, d, i)).join(", ")
           : "(none yet)"
       }`,
       tripContext.interests?.length
