@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -9,6 +9,7 @@ import {
   SAVED_TRIPS_EVENT,
 } from "@/lib/saved-trips";
 import { useAuth } from "@/lib/contexts/auth-context";
+import { useToday } from "@/lib/use-today";
 import { deleteTripFromCloud } from "@/lib/supabase/trip-deletions";
 import { clearTripData } from "@/lib/local-user-data";
 import { eventsInMonthForRegions } from "@/data/events-slim";
@@ -132,7 +133,12 @@ export function CalendarView() {
   const rows = useRows();
   const router = useRouter();
   const { user } = useAuth();
-  const nowMonth = useMemo(() => monthOf(), []);
+  // The visitor's month, for the "today" guide and the month header. It moves
+  // on by itself at midnight (see useToday); before, it was read once when the
+  // calendar opened, so a tab left open into a new month kept the old one.
+  // It's null only while the page hydrates, before any trips are drawn.
+  const today = useToday();
+  const nowMonth = today ? monthOf(today) : null;
   const [deleteError, setDeleteError] = useState(false);
 
   function open(row: Row) {
@@ -221,11 +227,13 @@ export function CalendarView() {
           {/* Timeline */}
           <div className="relative min-w-0 flex-1">
             {/* Today guide */}
-            <div
-              aria-hidden
-              className="pointer-events-none absolute bottom-0 top-6 w-px bg-amber-400/60"
-              style={{ left: `${((nowMonth - 0.5) / 12) * 100}%` }}
-            />
+            {nowMonth !== null && (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute bottom-0 top-6 w-px bg-amber-400/60"
+                style={{ left: `${((nowMonth - 0.5) / 12) * 100}%` }}
+              />
+            )}
             {/* Month header */}
             <div className="flex h-6">
               {MONTH_NAMES.map((m, i) => (

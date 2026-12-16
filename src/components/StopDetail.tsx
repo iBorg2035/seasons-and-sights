@@ -25,6 +25,7 @@ import {
   bookableStay,
   datesForMonth,
 } from "@/lib/season";
+import { useToday } from "@/lib/use-today";
 import type { Sight, TravelToolkit as Toolkit } from "@/types";
 
 interface RegionDetail {
@@ -95,7 +96,12 @@ export function StopDetail({
   // the infinite-skeleton bug class this codebase has shipped before.
   const [failed, setFailed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
-  const now = monthOf();
+  // Today in the visitor's browser. It moves on by itself at midnight (see
+  // useToday), so a stop left open into a new month follows it: its strip, its
+  // packing month and its booking dates. Never null in practice: stops only
+  // render once their trip has loaded in the browser, after hydration.
+  const today = useToday() ?? new Date();
+  const now = monthOf(today);
   const destination = `${region.name}, ${region.country}`;
 
   useEffect(() => {
@@ -353,7 +359,7 @@ export function StopDetail({
           Falls back to a month sample only outside a trip (the region page). */}
       {(() => {
         if (stayRange) {
-          const { checkin, checkout } = bookableStay(stayRange, new Date(), {
+          const { checkin, checkout } = bookableStay(stayRange, today, {
             fixed: stayDatesFixed,
           });
           return (
@@ -367,7 +373,7 @@ export function StopDetail({
           );
         }
         const m = stayMonth ?? now;
-        const { checkin, checkout } = datesForMonth(m);
+        const { checkin, checkout } = datesForMonth(m, today);
         return (
           <BookingCard
             region={region}
