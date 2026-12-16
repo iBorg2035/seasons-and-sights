@@ -58,7 +58,8 @@ self.addEventListener("fetch", (event) => {
   // stale page to someone who has signal. Hashed assets keep the fast path —
   // their filenames change when their contents do, so a hit is never stale.
   // Live data (NETWORK_FIRST) has no such guarantee, so it goes the slow way.
-  const networkFirst = req.mode === "navigate" || inPaths(url.pathname, NETWORK_FIRST);
+  const liveData = inPaths(url.pathname, NETWORK_FIRST);
+  const networkFirst = req.mode === "navigate" || liveData;
 
   event.respondWith(
     (async () => {
@@ -72,7 +73,14 @@ self.addEventListener("fetch", (event) => {
           return res;
         })
         .catch(() => cached);
-      if (networkFirst) return (await network) || cached;
+      if (networkFirst) {
+        const res = await network;
+        // An upstream hiccup (a 502, a rate limit) mustn't hide yesterday's
+        // forecast when one is saved — that is what cache-first used to
+        // guarantee for these. A page keeps the server's own error response.
+        if (liveData && res && !res.ok && cached) return cached;
+        return res || cached;
+      }
       return cached || network;
     })()
   );

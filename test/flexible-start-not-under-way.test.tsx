@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { bookableStay } from "@/lib/season";
+import { WEEK_MONTHS, bookableStay } from "@/lib/season";
 import { getSlimRegion } from "@/data/regions-slim";
 import { saveExpense } from "@/lib/expenses";
 import type { SavedTripLite } from "@/lib/saved-trips";
@@ -19,6 +19,7 @@ import type { SavedTripLite } from "@/lib/saved-trips";
 vi.mock("@/components/RouteMap", () => ({ RouteMap: () => null }));
 const { RouteSection } = await import("@/components/RouteSection");
 const { StopDetail } = await import("@/components/StopDetail");
+const { StopsSection } = await import("@/components/StopsSection");
 
 // Mid-month, so a range starting on the 1st is genuinely in the past.
 const NOW = new Date(2026, 11, 15, 12, 0, 0);
@@ -104,13 +105,24 @@ describe("Booking.com dates for a stay", () => {
     });
   });
 
-  it("leave a stay that is already over alone", () => {
-    expect(bookableStay(range("2026-11-01", "2026-12-01"), NOW)).toEqual({
+  it("leave a locked-in stay that is already over alone", () => {
+    const fixed = { fixed: true };
+    expect(bookableStay(range("2026-11-01", "2026-12-01"), NOW, fixed)).toEqual({
       checkin: "2026-11-01",
       checkout: "2026-12-01",
     });
     // Checking out today: no night of it is left to book.
-    expect(bookableStay(range("2026-12-10", "2026-12-15"), NOW).checkin).toBe("2026-12-10");
+    expect(bookableStay(range("2026-12-10", "2026-12-15"), NOW, fixed).checkin).toBe("2026-12-10");
+  });
+
+  // Review finding: a planned window that has fully passed is only "past"
+  // because a trip with no start month is planned from the 1st — nobody has
+  // been there yet, so its link searched a week that was already over.
+  it("search a planned stay whose window has passed for as many nights from today", () => {
+    expect(bookableStay(range("2026-12-01", "2026-12-08"), NOW)).toEqual({
+      checkin: "2026-12-15",
+      checkout: "2026-12-22",
+    });
   });
 
   it("reach the stop's Booking link", () => {
@@ -125,5 +137,44 @@ describe("Booking.com dates for a stay", () => {
     const link = screen.getByRole("link", { name: /booking\.com/i });
     expect(link.getAttribute("href")).toContain("checkin=2026-12-15");
     expect(screen.getByText(/December 15, 2026 → January 1, 2027/)).toBeTruthy();
+  });
+
+  const checkins = () =>
+    screen
+      .getAllByRole("link", { name: /booking\.com/i })
+      .map((a) => a.getAttribute("href")!.match(/checkin=(\d{4}-\d{2}-\d{2})/)![1]);
+
+  it("never send a new trip's short first stop to a past check-in", () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("no network in test")));
+    const weekFirst: SavedTripLite = {
+      ...newTrip,
+      stops: [
+        ["thailand-chiangmai", WEEK_MONTHS],
+        ["thailand-bangkok", 1],
+      ],
+    };
+    render(<StopsSection trip={weekFirst} onEdit={() => {}} />);
+    const found = checkins();
+    expect(found).toHaveLength(2);
+    expect(found[0]).toBe("2026-12-15");
+    for (const day of found) expect(day >= "2026-12-15").toBe(true);
+  });
+
+  it("keep a locked-in stop that is over on its own dates", () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("no network in test")));
+    const lockedIn: SavedTripLite = {
+      ...newTrip,
+      mode: "booked",
+      stops: [
+        ["thailand-chiangmai", WEEK_MONTHS],
+        ["thailand-bangkok", 1],
+      ],
+      bookedDates: [
+        { start: "2026-12-01", end: "2026-12-08" },
+        { start: "2026-12-08", end: "2027-01-05" },
+      ],
+    };
+    render(<StopsSection trip={lockedIn} onEdit={() => {}} />);
+    expect(checkins()).toEqual(["2026-12-01", "2026-12-15"]);
   });
 });

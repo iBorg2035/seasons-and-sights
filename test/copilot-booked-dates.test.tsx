@@ -111,6 +111,27 @@ describe("what the server accepts as trip dates", () => {
     expect(parsed?.bookedDates).toEqual([null, { start: "2027-07-01", end: "2027-07-08" }]);
   });
 
+  // Review finding: stops were filtered first and dates read by the new
+  // position, so after a dropped stop every later one wore its neighbour's
+  // dates — and was judged on that month's weather.
+  it("keeps each stop's own dates when a malformed stop is dropped", () => {
+    const parsed = parseTripContext({
+      start: 0,
+      mode: "booked",
+      stops: [["japan-tokyo", 1], ["", 1], ["japan-kyoto", 1]],
+      bookedDates: [
+        { start: "2027-07-01", end: "2027-07-08" },
+        { start: "2027-07-08", end: "2027-07-15" },
+        { start: "2027-07-15", end: "2027-07-22" },
+      ],
+    });
+    expect(parsed?.stops).toEqual([["japan-tokyo", 1], ["japan-kyoto", 1]]);
+    expect(parsed?.bookedDates).toEqual([
+      { start: "2027-07-01", end: "2027-07-08" },
+      { start: "2027-07-15", end: "2027-07-22" },
+    ]);
+  });
+
   it("ignores a mode it doesn't know", () => {
     expect(parseTripContext({ ...base, mode: "sideways" })?.mode).toBeUndefined();
   });

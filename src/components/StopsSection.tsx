@@ -308,6 +308,7 @@ export function StopsSection({
                   stayMonths={leg?.months}
                   stayRange={rangeByRegion.get(region.id) ?? null}
                   stayLabel={booked ? "your booked stay" : "your planned stay"}
+                  stayDatesFixed={booked}
                   onSetExactDates={booked ? undefined : onLockInDates}
                   reservationSlot={
                     <ReservationsBlock

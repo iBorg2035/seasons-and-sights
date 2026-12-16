@@ -39,7 +39,9 @@ describe("the service worker cache name", () => {
 describe("serving a document", () => {
   it("prefers the network, so a live visitor cannot be served a stale page", () => {
     expect(sw).toMatch(/req\.mode\s*===\s*["']navigate["']/);
-    expect(sw).toMatch(/if \(networkFirst\) return \(await network\) \|\| cached/);
+    // The network answer is awaited before the saved copy is considered (the
+    // tests below run the worker to check what that serves).
+    expect(sw).toMatch(/if \(networkFirst\) \{\s*const res = await network;[\s\S]*?return res \|\| cached;/);
   });
 
   it("still falls back to cache, which is the whole point of having one", () => {
@@ -163,6 +165,20 @@ describe("which copy a visitor sees", () => {
     expect((await worker.request(WEATHER)).body).toBe('{"temp":99}');
   });
 
+  // Review finding: network-first returned whatever arrived, so a 502 or a
+  // rate limit from the weather service replaced a perfectly good saved copy.
+  it("falls back to the saved weather when the live request errors", async () => {
+    const worker = loadWorker(saved());
+    worker.respondWith(new Response('{"error":"upstream"}', { status: 502 }));
+    expect((await worker.request(WEATHER)).body).toBe('{"temp":99}');
+  });
+
+  it("passes the error on when nothing is saved to fall back to", async () => {
+    const worker = loadWorker({});
+    worker.respondWith(new Response('{"error":"rate limited"}', { status: 429 }));
+    expect((await worker.request(WEATHER)).body).toBe('{"error":"rate limited"}');
+  });
+
   it("keeps the instant saved copy for seasonal destination data", async () => {
     const worker = loadWorker(saved());
     worker.respondWith(new Response('{"saved":false}', { status: 200 }));
@@ -174,5 +190,11 @@ describe("which copy a visitor sees", () => {
     const worker = loadWorker(saved());
     worker.respondWith(new Response("new page"));
     expect((await worker.request("https://app.test/trips", "navigate")).body).toBe("new page");
+  });
+
+  it("shows a page's own error rather than an old copy of it", async () => {
+    const worker = loadWorker(saved());
+    worker.respondWith(new Response("server error page", { status: 500 }));
+    expect((await worker.request("https://app.test/trips", "navigate")).body).toBe("server error page");
   });
 });

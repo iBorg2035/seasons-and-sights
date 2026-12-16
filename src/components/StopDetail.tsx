@@ -61,6 +61,7 @@ export function StopDetail({
   stayMonths,
   stayRange,
   stayLabel,
+  stayDatesFixed = false,
   onSetExactDates,
   reservationSlot,
 }: {
@@ -79,6 +80,9 @@ export function StopDetail({
   stayRange?: { start: Date; end: Date } | null;
   /** How to describe where stayRange came from, e.g. "your booked dates". */
   stayLabel?: string;
+  /** stayRange is locked-in dates, not a plan: a stay on them that is over
+   *  keeps its dates instead of being searched again from today. */
+  stayDatesFixed?: boolean;
   /** Offered when the trip isn't on real dates yet, so "I want to choose the
    *  dates" has an answer on the screen where the question comes up. */
   onSetExactDates?: () => void;
@@ -349,7 +353,9 @@ export function StopDetail({
           Falls back to a month sample only outside a trip (the region page). */}
       {(() => {
         if (stayRange) {
-          const { checkin, checkout } = bookableStay(stayRange);
+          const { checkin, checkout } = bookableStay(stayRange, new Date(), {
+            fixed: stayDatesFixed,
+          });
           return (
             <BookingCard
               region={region}

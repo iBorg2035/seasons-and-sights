@@ -180,7 +180,13 @@ export function assessTripHealth<R extends TripHealthRegion>(
     warnings.push({
       severity: "info",
       title: "Long route",
-      detail: `${formatTripLength(totalDays)} total. Budget, visas, insurance, and onward tickets may need extra planning.`,
+      // In days for locked-in dates (their legs carry real nights and no
+      // planned months), the way the route header measures a booked trip.
+      detail: `${
+        legs.every((leg) => leg.durationMonths == null && leg.days != null)
+          ? `${totalDays} days`
+          : formatTripLength(totalDays)
+      } total. Budget, visas, insurance, and onward tickets may need extra planning.`,
     });
   }
 

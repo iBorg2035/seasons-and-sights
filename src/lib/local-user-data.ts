@@ -34,9 +34,12 @@ import {
   pushRecords,
 } from "@/lib/supabase/trip-records";
 import {
-  DELETIONS_BUCKET,
   TRIP_DELETION_ENTITY,
+  deletionTimes,
+  deletionsBucket,
   localTripDeletions,
+  newerThan,
+  type TripDeletion,
 } from "@/lib/trip-deletions";
 
 /**
@@ -90,7 +93,8 @@ async function flush(userId: string): Promise<boolean> {
   // Before the early return below: deleting your last trip offline and then
   // signing out leaves no trips, but a marker the cloud hasn't heard of — and
   // without it the trip would come back at the next sign-in.
-  let ok = await flushDeletions(userId);
+  const deletions = await flushDeletions(userId);
+  let ok = deletions.ok;
 
   const local = getSavedTrips() as SavedTrip[];
   if (local.length === 0) return ok;
@@ -106,10 +110,14 @@ async function flush(userId: string): Promise<boolean> {
   // one. Only trips the cloud still has, plus never-synced local ones, go up.
   const pushable = local.filter((t) => remoteIds.has(t.id) || !t.ownerId);
 
-  const { toPush } = mergeTrips(pushable, remote);
+  // With the markers: a trip deleted elsewhere whose cloud row is a leftover
+  // must not go back up on the way out, nor its diary and spending.
+  const { merged, toPush } = mergeTrips(pushable, remote, deletions.deletedAt);
+  const kept = new Set(merged.map((t) => t.id));
   for (const t of toPush) ok = (await upsertRemoteTrip(userId, t)) && ok;
 
   for (const trip of pushable) {
+    if (!kept.has(trip.id)) continue;
     // The checklist's pre-July-28 format is a bare string[] under the same
     // key; convert it before reading, or the rows have no id or timestamp.
     migrateLegacyTicks(trip.id);
@@ -128,14 +136,23 @@ async function flush(userId: string): Promise<boolean> {
   return ok;
 }
 
-/** Send any trip-deletion markers the cloud doesn't have yet. */
-async function flushDeletions(userId: string): Promise<boolean> {
-  const localRows = localTripDeletions().filter(isWellFormed);
-  if (localRows.length === 0) return true;
-  const remoteRows = await fetchRemoteRecordsOrNull(DELETIONS_BUCKET, TRIP_DELETION_ENTITY);
-  if (!remoteRows) return false;
-  const { toPush } = mergeRecords(localRows, remoteRows);
-  return pushRecords(userId, DELETIONS_BUCKET, TRIP_DELETION_ENTITY, toPush);
+/**
+ * Send any trip-deletion markers the cloud doesn't have yet, and return every
+ * deletion known to either side for the trips push. Only a failure when this
+ * device had markers to send: with none, a failed read loses nothing.
+ */
+async function flushDeletions(
+  userId: string
+): Promise<{ ok: boolean; deletedAt: Map<string, number> }> {
+  const bucket = deletionsBucket(userId);
+  const localRows = localTripDeletions(userId);
+  const remoteRows = await fetchRemoteRecordsOrNull<TripDeletion>(bucket, TRIP_DELETION_ENTITY);
+  if (!remoteRows) {
+    return { ok: newerThan(localRows, new Map()).length === 0, deletedAt: deletionTimes(localRows) };
+  }
+  const unsent = newerThan(localRows, deletionTimes(remoteRows));
+  const ok = await pushRecords(userId, bucket, TRIP_DELETION_ENTITY, unsent);
+  return { ok, deletedAt: deletionTimes([...localRows, ...remoteRows]) };
 }
 
 /** A row the cloud can take: anything else would throw in toRow. */

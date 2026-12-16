@@ -124,4 +124,18 @@ describe("the health check", () => {
     const long = report.warnings.find((w) => w.title === "Long route");
     expect(long?.detail).toMatch(/^7 months total\./);
   });
+
+  // Review finding: a locked-in trip is measured in nights everywhere else on
+  // its page, so "7 months, 1 week" here contradicted "217 days" in the header.
+  it("measures a locked-in trip in days, as its route header does", () => {
+    const legs = Array.from({ length: 7 }, (_, i) => ({
+      region: chiangMai,
+      position: i,
+      months: [i + 1],
+      fit: 80,
+      days: 31,
+    }));
+    const long = assessTripHealth(legs).warnings.find((w) => w.title === "Long route");
+    expect(long?.detail).toMatch(/^217 days total\./);
+  });
 });

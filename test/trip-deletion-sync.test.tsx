@@ -6,11 +6,11 @@ import { mergeTrips, type SavedTrip } from "@/lib/supabase/trips";
 import { loadRecordsRaw, recordsKey, upsertRecord } from "@/lib/trip-records";
 import { JOURNAL_ENTITY, type JournalEntry } from "@/lib/journal";
 import {
-  DELETIONS_BUCKET,
   TRIP_DELETION_ENTITY,
-  TRIP_DELETIONS_KEY,
+  deletionsBucket,
   localTripDeletions,
   recordTripDeletion,
+  tripDeletionsKey,
 } from "@/lib/trip-deletions";
 
 /**
@@ -25,13 +25,17 @@ import {
  */
 
 const USER = "user-1";
+const BUCKET = deletionsBucket(USER);
 
 // ── An in-memory stand-in for the two Supabase tables involved ─────────────
 type Row = Record<string, unknown>;
+type Write = { table: string; op: "upsert" | "update" | "delete"; rows: Row[] };
 const cloud = {
   trips: [] as Row[],
   trip_records: [] as Row[],
   offline: false,
+  /** Every write that reached the cloud, in order — what a sync costs. */
+  writes: [] as Write[],
 };
 const KEYS: Record<string, string[]> = {
   trips: ["user_id", "id"],
@@ -40,8 +44,9 @@ const KEYS: Record<string, string[]> = {
 
 class Query implements PromiseLike<{ data: unknown; error: { message: string } | null }> {
   private filters: [string, unknown][] = [];
-  private op: "select" | "upsert" | "delete" = "select";
+  private op: "select" | Write["op"] = "select";
   private rows: Row[] = [];
+  private single = false;
   constructor(private table: string) {}
   select() {
     return this;
@@ -58,6 +63,15 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     this.rows = Array.isArray(rows) ? rows : [rows];
     return this;
   }
+  update(patch: Row) {
+    this.op = "update";
+    this.rows = [patch];
+    return this;
+  }
+  maybeSingle() {
+    this.single = true;
+    return this;
+  }
   delete() {
     this.op = "delete";
     return this;
@@ -68,6 +82,15 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     if (!store) return { data: [], error: null };
     const hit = (r: Row) => this.filters.every(([c, v]) => r[c] === v);
     if (this.op === "select") return { data: store.filter(hit).map((r) => ({ ...r })), error: null };
+    cloud.writes.push({ table: this.table, op: this.op, rows: this.rows });
+    if (this.op === "update") {
+      // Like PostgREST: only the rows the filters match, and null from
+      // maybeSingle when none do (RLS hides a deleted or unshared trip).
+      const matched = store.filter(hit);
+      for (const r of matched) Object.assign(r, this.rows[0]);
+      const data = matched.map((r) => ({ id: r.id }));
+      return { data: this.single ? (data[0] ?? null) : data, error: null };
+    }
     if (this.op === "delete") {
       const keep = store.filter((r) => !hit(r));
       store.splice(0, store.length, ...keep);
@@ -129,6 +152,34 @@ function onDevice(name: "A" | "B") {
   current = name;
 }
 
+/** A deletion marker as the cloud stores it. */
+function markerRow(m: { id: string; updatedAt: number }, userId = USER): Row {
+  return {
+    user_id: userId,
+    trip_id: deletionsBucket(userId),
+    entity: TRIP_DELETION_ENTITY,
+    id: m.id,
+    data: {},
+    updated_at: new Date(m.updatedAt).toISOString(),
+    deleted_at: null,
+  };
+}
+
+/** Ids of the deletion markers sent to the cloud since the log was cleared. */
+const sentMarkers = () =>
+  cloud.writes
+    .filter((w) => w.table === "trip_records" && w.op === "upsert")
+    .flatMap((w) => w.rows)
+    .filter((r) => r.entity === TRIP_DELETION_ENTITY)
+    .map((r) => r.id as string)
+    .sort();
+
+/** Writes to the trips table that touched this trip. */
+const tripWrites = (id: string) =>
+  cloud.writes.filter(
+    (w) => w.table === "trips" && (w.op !== "upsert" || w.rows.some((r) => r.id === id))
+  );
+
 function cloudTripRow(t: SavedTrip): Row {
   return {
     id: t.id,
@@ -184,6 +235,7 @@ beforeEach(() => {
   cloud.trips = [];
   cloud.trip_records = [];
   cloud.offline = false;
+  cloud.writes = [];
   for (const k of Object.keys(devices)) delete devices[k];
   current = "A";
   localStorage.clear();
@@ -257,7 +309,7 @@ describe("deleting a trip while signed in on two devices", () => {
     bothDevicesHold([KYOTO, LIMA]);
     onDevice("A");
     await deleteOnTripPage(KYOTO);
-    const deletedAt = localTripDeletions().find((m) => m.id === KYOTO.id)!.updatedAt;
+    const deletedAt = localTripDeletions(USER).find((m) => m.id === KYOTO.id)!.updatedAt;
 
     // B edited Kyoto offline, after the deletion: the newer intent wins.
     onDevice("B");
@@ -331,32 +383,47 @@ describe("mergeTrips with deletion markers", () => {
 
 describe("deletion markers and signing out", () => {
   it("are sent at sign-out even when no trips are left", async () => {
-    recordTripDeletion(KYOTO);
+    recordTripDeletion(USER, KYOTO);
     expect(await flushToCloud(USER)).toBe(true);
     expect(
       cloud.trip_records.filter(
-        (r) => r.trip_id === DELETIONS_BUCKET && r.entity === TRIP_DELETION_ENTITY
+        (r) => r.trip_id === BUCKET && r.entity === TRIP_DELETION_ENTITY
       ).map((r) => r.id)
     ).toEqual([KYOTO.id]);
   });
 
   it("report a failed send, so sign-out asks before clearing", async () => {
-    recordTripDeletion(KYOTO);
+    recordTripDeletion(USER, KYOTO);
     cloud.offline = true;
     expect(await flushToCloud(USER)).toBe(false);
   });
 
   it("are taken off the device with everything else", async () => {
-    recordTripDeletion(KYOTO);
+    recordTripDeletion(USER, KYOTO);
     await clearLocalUserData();
-    expect(localStorage.getItem(TRIP_DELETIONS_KEY)).toBeNull();
-    expect(loadRecordsRaw(TRIP_DELETION_ENTITY, DELETIONS_BUCKET)).toEqual([]);
+    expect(localStorage.getItem(tripDeletionsKey(USER))).toBeNull();
+    expect(loadRecordsRaw(TRIP_DELETION_ENTITY, BUCKET)).toEqual([]);
   });
 
   it("are stamped after the deleted copy's last edit, whatever this clock says", () => {
     const future = { ...KYOTO, updatedAt: Date.now() + 3_600_000 };
-    recordTripDeletion(future);
-    expect(localTripDeletions()[0].updatedAt).toBe(future.updatedAt + 1);
+    recordTripDeletion(USER, future);
+    expect(localTripDeletions(USER)[0].updatedAt).toBe(future.updatedAt + 1);
+  });
+
+  // Review finding: sign-out merged without the markers, so a trip deleted
+  // on another device whose cloud row outlived its delete went back up, diary
+  // and all, on the way out.
+  it("keep sign-out from uploading a trip deleted elsewhere again", async () => {
+    cloud.trips = [cloudTripRow(KYOTO), cloudTripRow(LIMA)];
+    cloud.trip_records = [markerRow({ id: KYOTO.id, updatedAt: KYOTO.updatedAt! + 1 })];
+    // This device hasn't synced since: it still holds Kyoto and its diary.
+    localStorage.setItem(SAVED_TRIPS_KEY, JSON.stringify([KYOTO, LIMA]));
+    upsertRecord<JournalEntry>(JOURNAL_ENTITY, KYOTO.id, { id: "j1", day: "2026-12-03", text: "Temples" });
+
+    expect(await flushToCloud(USER)).toBe(true);
+    expect(tripWrites(KYOTO.id)).toEqual([]);
+    expect(cloud.trip_records.filter((r) => r.trip_id === KYOTO.id)).toEqual([]);
   });
 
   it("still reach the cloud when this device's storage is full", async () => {
@@ -368,9 +435,96 @@ describe("deletion markers and signing out", () => {
     await waitFor(() =>
       expect(
         cloud.trip_records.some(
-          (r) => r.trip_id === DELETIONS_BUCKET && r.entity === TRIP_DELETION_ENTITY && r.id === KYOTO.id
+          (r) => r.trip_id === BUCKET && r.entity === TRIP_DELETION_ENTITY && r.id === KYOTO.id
         )
       ).toBe(true)
     );
+  });
+});
+
+// Review finding: every sync sent every marker this device held — and waited
+// for that before even reading the trips. The list only grows.
+describe("syncing deletion markers", () => {
+  it("sends only the markers the cloud lacks, and learns the ones it has", async () => {
+    const { syncTripDeletions } = await import("@/lib/supabase/trip-deletions");
+    recordTripDeletion(USER, { id: "made-here" }, 300);
+    recordTripDeletion(USER, { id: "known-to-both" }, 100);
+    cloud.trip_records = [
+      markerRow({ id: "known-to-both", updatedAt: 100 }),
+      markerRow({ id: "made-elsewhere", updatedAt: 200 }),
+    ];
+
+    const times = await syncTripDeletions(USER);
+    expect([...times.keys()].sort()).toEqual(["known-to-both", "made-elsewhere", "made-here"]);
+    await waitFor(() => expect(sentMarkers()).toEqual(["made-here"]));
+    // Kept here too, so this device applies it even when it next syncs offline.
+    expect(localTripDeletions(USER).map((m) => m.id).sort()).toEqual([
+      "known-to-both",
+      "made-elsewhere",
+      "made-here",
+    ]);
+
+    cloud.writes = [];
+    await syncTripDeletions(USER);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cloud.writes).toEqual([]);
+  });
+
+  it("still applies this device's own markers when the cloud can't be read", async () => {
+    const { syncTripDeletions } = await import("@/lib/supabase/trip-deletions");
+    recordTripDeletion(USER, KYOTO, KYOTO.updatedAt! + 5);
+    cloud.offline = true;
+    expect((await syncTripDeletions(USER)).get(KYOTO.id)).toBe(KYOTO.updatedAt! + 5);
+  });
+});
+
+// CLAUDE.md: a key holding per-entity state includes the entity id. The
+// markers name trips, so they live under the account that deleted them.
+describe("deletion markers belong to one account", () => {
+  it("never applies or sends another account's markers", async () => {
+    // Left on this browser by someone else who signed in here.
+    recordTripDeletion("user-2", KYOTO);
+    cloud.trips = [cloudTripRow(KYOTO)];
+    localStorage.setItem(SAVED_TRIPS_KEY, JSON.stringify([KYOTO]));
+
+    await syncThisDevice();
+    expect(ids()).toEqual([KYOTO.id]);
+    expect(cloudIds()).toEqual([KYOTO.id]);
+    expect(sentMarkers()).toEqual([]);
+  });
+
+  it("stores them under a key that names the account", () => {
+    recordTripDeletion(USER, KYOTO);
+    expect(localStorage.getItem(tripDeletionsKey(USER))).toContain(KYOTO.id);
+    expect(tripDeletionsKey(USER)).toContain(USER);
+    expect(tripDeletionsKey("user-2")).not.toBe(tripDeletionsKey(USER));
+  });
+});
+
+// Review finding (it predates the markers): a trip someone else owns that the
+// cloud stopped returning — its owner deleted it, or this account left it on
+// another device — was uploaded on every sync. Only its owner can create it,
+// so each try failed and the badge said "Sync failed" for good.
+describe("a co-edited trip the cloud no longer returns", () => {
+  const SHARED: SavedTrip = {
+    ...LIMA,
+    id: "44444444-4444-4444-8444-444444444444",
+    ownerId: "owner-9",
+    name: "Owner's trip",
+  };
+
+  it("isn't uploaded again — and isn't erased just for being absent", async () => {
+    localStorage.setItem(SAVED_TRIPS_KEY, JSON.stringify([SHARED]));
+    await syncThisDevice();
+    expect(tripWrites(SHARED.id)).toEqual([]);
+    expect(ids()).toEqual([SHARED.id]);
+  });
+
+  it("is still uploaded while the cloud has it", async () => {
+    cloud.trips = [{ ...cloudTripRow(SHARED), user_id: SHARED.ownerId }];
+    const edited = { ...SHARED, name: "Edited by the co-planner", updatedAt: SHARED.updatedAt! + 1000 };
+    localStorage.setItem(SAVED_TRIPS_KEY, JSON.stringify([edited]));
+    await syncThisDevice();
+    await waitFor(() => expect(cloud.trips[0].name).toBe("Edited by the co-planner"));
   });
 });

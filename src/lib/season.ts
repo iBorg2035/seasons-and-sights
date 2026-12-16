@@ -675,32 +675,42 @@ export function fitQuality(fit: number): { season: Season; label: string } {
 }
 
 /**
+ * Booking.com dates for a stay.
+ *
+ * A check-in already in the past never reaches the link. A stay under way
+ * searches from today to its check-out — what is left of it. A planned stay
+ * whose whole window has passed searches the same number of nights from
+ * today: a trip with no start month is planned from the 1st of this month, so
+ * mid-month its first week-long stop "ended" days ago, though nobody has
+ * left. Only a stay on fixed dates (locked in) that is over keeps its dates —
+ * it happened, and there is nothing left of it to book.
+ */
+export function bookableStay(
+  range: DateRange,
+  now: Date = new Date(),
+  { fixed = false }: { fixed?: boolean } = {}
+): { checkin: string; checkout: string } {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const asIs = { checkin: formatDay(range.start), checkout: formatDay(range.end) };
+  if (range.start.getTime() >= today.getTime()) return asIs;
+  if (range.end.getTime() > today.getTime()) {
+    return { checkin: formatDay(today), checkout: formatDay(range.end) };
+  }
+  if (fixed) return asIs;
+  const nights = Math.max(
+    1,
+    Math.round((range.end.getTime() - range.start.getTime()) / 86_400_000)
+  );
+  const checkout = new Date(today);
+  checkout.setDate(checkout.getDate() + nights);
+  return { checkin: formatDay(today), checkout: formatDay(checkout) };
+}
+
+/**
  * Check-in / check-out for the next occurrence of a specific month. Used when
  * the traveller picks a month directly. If it's the current month, nudges out
  * ~2 weeks; otherwise the 10th of the next time that month comes around.
  */
-/**
- * Booking.com dates for a stay: its own check-in and check-out, except that a
- * check-in already in the past moves up to today.
- *
- * A planned stay in the current month starts on the 1st, and a trip with no
- * start month is planned from the current month — so the first stop's link
- * searched for a check-in two weeks ago. A stay that has already ended keeps
- * its dates; there is nothing left of it to book.
- */
-export function bookableStay(
-  range: DateRange,
-  now: Date = new Date()
-): { checkin: string; checkout: string } {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const underWay =
-    range.start.getTime() < today.getTime() && range.end.getTime() > today.getTime();
-  return {
-    checkin: formatDay(underWay ? today : range.start),
-    checkout: formatDay(range.end),
-  };
-}
-
 export function datesForMonth(
   month: number,
   from: Date = new Date(),

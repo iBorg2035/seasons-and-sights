@@ -46,10 +46,12 @@ export function TripCloudSync() {
   const sync = useCallback(async () => {
     if (!userId) return;
     const epoch = sessionEpoch();
-    // Deletions first: they decide what the merge below may keep or re-upload.
-    const deletedAt = await syncTripDeletions(userId);
-    if (sessionEpoch() !== epoch) return;
-    const remote = await fetchRemoteTrips();
+    // Side by side: the merge needs the deletion markers as well as the trips,
+    // and neither read waits on the other.
+    const [deletedAt, remote] = await Promise.all([
+      syncTripDeletions(userId),
+      fetchRemoteTrips(),
+    ]);
     // Signed out while the read was in flight: writing now would put the
     // account's trips back on a device that was just cleared.
     if (sessionEpoch() !== epoch) return;
@@ -73,7 +75,15 @@ export function TripCloudSync() {
     }
 
     // Outside setState so StrictMode's double-invoke can't double-upload.
-    for (const t of toPush) void upsertRemoteTrip(userId, t);
+    const inCloud = new Set(remote.map((t) => t.id));
+    for (const t of toPush) {
+      // Someone else's trip the cloud no longer returns: its owner deleted it,
+      // or this account left it on another device. Only its owner can create
+      // it again, so uploading is futile — it failed the sync on every focus,
+      // forever. It stays on this device; absence alone never deletes.
+      if (t.ownerId && t.ownerId !== userId && !inCloud.has(t.id)) continue;
+      void upsertRemoteTrip(userId, t);
+    }
     // Deleted, but still in the cloud: the original delete failed, or another
     // device uploaded it again. Only the owner's rows — RLS would refuse
     // anyone else's anyway, and a shared trip is not this account's to delete.

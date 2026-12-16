@@ -29,15 +29,20 @@ export function parseTripContext(raw: unknown): TripContextPayload | null {
   if (!raw || typeof raw !== "object") return null;
   const t = raw as Record<string, unknown>;
   if (!Array.isArray(t.stops)) return null;
-  const stops = t.stops
-    .map((s) => {
-      if (!Array.isArray(s) || s.length < 2) return null;
-      const id = String(s[0] ?? "");
-      const duration = Number(s[1]);
-      if (!id || !Number.isFinite(duration)) return null;
-      return [id, duration] as [string, number];
-    })
-    .filter((s): s is [string, number] => s != null);
+  // One pass, so each stop keeps its own dates. Filtering the stops first and
+  // reading dates by the new position would hand every stop after a dropped
+  // one the dates of the stop before it.
+  const rawDates = Array.isArray(t.bookedDates) ? (t.bookedDates as unknown[]) : null;
+  const stops: [string, number][] = [];
+  const dates: (BookedRange | null)[] = [];
+  t.stops.forEach((s, i) => {
+    if (!Array.isArray(s) || s.length < 2) return;
+    const id = String(s[0] ?? "");
+    const duration = Number(s[1]);
+    if (!id || !Number.isFinite(duration)) return;
+    stops.push([id, duration]);
+    dates.push(rawDates ? parseRange(rawDates[i]) : null);
+  });
 
   const context: TripContextPayload = {
     id: typeof t.id === "string" ? t.id : undefined,
@@ -50,11 +55,8 @@ export function parseTripContext(raw: unknown): TripContextPayload | null {
   };
 
   if (t.mode === "booked" || t.mode === "planning") context.mode = t.mode;
-  if (Array.isArray(t.bookedDates)) {
-    // Index-aligned with the stops, as in storage: one slot per stop, null
-    // where that stop has no dates yet.
-    const dates = stops.map((_, i) => parseRange((t.bookedDates as unknown[])[i]));
-    if (dates.some((d) => d != null)) context.bookedDates = dates;
-  }
+  // Index-aligned with the stops, as in storage: one slot per stop, null
+  // where that stop has no dates yet.
+  if (dates.some((d) => d != null)) context.bookedDates = dates;
   return context;
 }
