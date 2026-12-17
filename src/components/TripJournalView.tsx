@@ -20,24 +20,42 @@ import { FX_ENTITY } from "@/lib/fx";
 import { TRAVELER_ENTITY } from "@/lib/travelers";
 import { mirrorRecord, syncRecords } from "@/lib/supabase/trip-records";
 import { useDocumentTitle } from "@/lib/use-document-title";
+import { useToday } from "@/lib/use-today";
 
 /**
  * The day a new entry should default to: today while the trip is under way,
  * otherwise its first dated day. Someone logging an expense mid-trip should
  * not have to fix the date first; someone writing up a finished trip is
  * better served starting at its beginning than at today's unrelated date.
+ *
+ * A day between two stays, a travel day say, is under way too: before, it
+ * offered the trip's first day, weeks back.
  */
 function defaultDayFor(
   ranges: ({ start: Date; end: Date } | null)[],
   now: Date
 ): DayStamp {
   if (findActiveLeg(ranges, now)) return formatDay(now);
-  const firstDated = ranges.find((r) => r != null);
-  return firstDated ? formatDay(firstDated.start) : formatDay(now);
+  const dated = ranges.filter((r): r is { start: Date; end: Date } => r != null);
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const today = day(now);
+  if (
+    dated.some((r) => day(r.start) <= today) &&
+    dated.some((r) => today < day(r.end))
+  ) {
+    return formatDay(now);
+  }
+  return dated.length > 0 ? formatDay(dated[0].start) : formatDay(now);
 }
 
 export function TripJournalView({ tripId }: { tripId: string }) {
   const { user } = useAuth();
+  // Today in the visitor's browser. A trip planned by month gets its dates from
+  // it, and a new entry defaults to it while the trip is under way; both move
+  // on at midnight (see useToday). Before, the default day was worked out once,
+  // so a journal left open overnight offered yesterday. Null only while the
+  // page hydrates.
+  const today = useToday();
   const [trip, setTrip] = useState<SavedTripLite | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
   const [entries, setEntries] = useState<JournalEntry[]>([]);
@@ -110,18 +128,25 @@ export function TripJournalView({ tripId }: { tripId: string }) {
 
   // Slim regions only — this is a client route, per the bundle-hygiene rule.
   const { ranges, placeFor } = useMemo(() => {
-    if (!trip) {
+    if (!trip || !today) {
       return { ranges: [], placeFor: () => null };
     }
-    const legs = tripSlimLegs(trip);
-    const r = tripDateRanges(trip, legs);
+    const legs = tripSlimLegs(trip, today);
+    const r = tripDateRanges(trip, legs, today);
     return {
       ranges: r,
       placeFor: (day: DayStamp) => stopOnDay(legs, r, day),
     };
-  }, [trip]);
+  }, [trip, today]);
 
-  const defaultDay = useMemo(() => defaultDayFor(ranges, new Date()), [ranges]);
+  const defaultDay = useMemo(
+    () => (today ? defaultDayFor(ranges, today) : null),
+    [ranges, today]
+  );
+  // The forms move on with the default only while it's today: at the midnight
+  // a trip ends it falls back to the first day, and for a trip planned by
+  // month it moves to next year's dates once the start month has passed.
+  const defaultIsToday = today !== null && defaultDay === formatDay(today);
 
   // What you were most likely paying in on a given day. Reuses placeFor rather
   // than re-deriving the itinerary, and reads the currency off the slim
@@ -131,7 +156,8 @@ export function TripJournalView({ tripId }: { tripId: string }) {
     [placeFor]
   );
 
-  if (!loaded) {
+  // defaultDay is null only before the page knows today's date.
+  if (!loaded || defaultDay === null) {
     return <div className="h-40 animate-pulse rounded-2xl bg-slate-100" />;
   }
 
@@ -172,6 +198,7 @@ export function TripJournalView({ tripId }: { tripId: string }) {
         entries={entries}
         expenses={expenses}
         defaultDay={defaultDay}
+        defaultIsToday={defaultIsToday}
         placeFor={placeFor}
         onChanged={onRecordChanged(JOURNAL_ENTITY)}
       />
@@ -180,6 +207,7 @@ export function TripJournalView({ tripId }: { tripId: string }) {
         tripId={tripId}
         expenses={expenses}
         defaultDay={defaultDay}
+        defaultIsToday={defaultIsToday}
         onChanged={onRecordChanged(EXPENSE_ENTITY)}
         currencyForDay={currencyForDay}
         placeFor={placeFor}

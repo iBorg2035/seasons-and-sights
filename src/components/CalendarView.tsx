@@ -110,8 +110,11 @@ function buildRow(tripData: SavedTripLite, trip: Row["trip"], today: Date): Row 
  * does: a trip with no start month is planned from the current month, so its
  * bars have to move on at midnight with the "today" guide.
  */
-function useRows(today: Date | null): Row[] {
-  const [trips, setTrips] = useState<SavedTripLite[]>([]);
+function useRows(today: Date | null): Row[] | null {
+  // null until the saved trips have been read. The server can't see them, nor
+  // the page while it hydrates, and the "No trips" shown until then flashed up
+  // for everyone who has some.
+  const [trips, setTrips] = useState<SavedTripLite[] | null>(null);
   useEffect(() => {
     const sync = () => setTrips(getSavedTrips());
     sync();
@@ -125,7 +128,7 @@ function useRows(today: Date | null): Row[] {
     };
   }, []);
   return useMemo(() => {
-    if (!today) return [];
+    if (!today || !trips) return null;
     const out: Row[] = [];
     for (const t of trips) {
       const row = buildRow(t, { ...t }, today);
@@ -166,6 +169,14 @@ export function CalendarView() {
       // With the deletion marker, so it doesn't come back from other devices.
       deleteTripFromCloud(user.id, row.trip);
     }
+  }
+
+  if (rows === null) {
+    return (
+      <div className="h-48 animate-pulse rounded-2xl bg-slate-100" aria-busy="true">
+        <span className="sr-only">Loading your trips…</span>
+      </div>
+    );
   }
 
   if (rows.length === 0) {

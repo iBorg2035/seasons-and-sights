@@ -4,9 +4,16 @@ import { act } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { getSlimRegion } from "@/data/regions-slim";
 import { createTrip } from "@/lib/saved-trips";
+import { listEntries, saveEntry } from "@/lib/journal";
+import { listExpenses, saveExpense } from "@/lib/expenses";
 import { MONTH_NAMES } from "@/lib/season";
+import { SEASON_HEX } from "@/lib/map";
+import type { ReceiptExtraction } from "@/lib/receipt";
+import TripsPage from "@/app/trips/page";
 import { CalendarView } from "@/components/CalendarView";
 import { StopDetail } from "@/components/StopDetail";
+import { TripCard } from "@/components/TripCard";
+import { TripJournalView } from "@/components/TripJournalView";
 import { TripView } from "@/components/TripView";
 
 // Bug: the trip calendar read the month once, when it opened, and a trip's
@@ -30,6 +37,37 @@ vi.mock("@/lib/contexts/auth-context", () => ({
 }));
 vi.mock("@/components/RouteMap", () => ({ RouteMap: () => null }));
 vi.mock("@/components/WorldMap", () => ({ WorldMap: () => null }));
+// The journal's receipt scanning, with its IndexedDB queue, is covered
+// elsewhere: here a scan just hands over a result.
+vi.mock("@/components/ReceiptScanButton", () => ({
+  ReceiptScanButton: ({ onExtracted }: { onExtracted: (result: ReceiptExtraction) => void }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onExtracted({
+          found: true,
+          merchant: "Mercado San Pedro",
+          amount: "12.50",
+          currency: null,
+          category: "food",
+          day: null,
+        })
+      }
+    >
+      Scan a receipt
+    </button>
+  ),
+}));
+vi.mock("@/lib/use-receipt-queue", () => ({
+  useReceiptQueue: () => ({
+    waiting: [],
+    failed: [],
+    ready: [],
+    discard: vi.fn(),
+    retry: vi.fn(),
+    refresh: vi.fn(),
+  }),
+}));
 
 const MONTHS: readonly string[] = MONTH_NAMES;
 const cusco = getSlimRegion("peru-cusco")!;
@@ -206,5 +244,215 @@ describe("a stop's details", () => {
     render(<StopDetail region={kyoto} today={new Date(2027, 6, 15)} />);
     expect(ringedMonth()).toMatch(/^Jul:/);
     expect(screen.getByText("Dates set for July:")).toBeTruthy();
+  });
+});
+
+// The /trips cards, a trip's journal and the shared-trip page read the clock
+// whenever they happened to render, so left open past midnight they could
+// disagree with the calendar. Each now takes today from its page.
+describe("the trips list left open into a new month", () => {
+  const rgb = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`;
+  };
+  /** The colour of each stop on a trip card's season strip. */
+  const stripColours = (name: string) =>
+    [
+      ...screen
+        .getByRole("link", { name: new RegExp(name) })
+        .querySelectorAll<HTMLElement>('span[style*="flex-grow"]'),
+    ].map((stop) => stop.style.backgroundColor);
+
+  it("colours a trip with no start month by the new month at midnight", async () => {
+    createTrip("Someday", { stops: [["peru-cusco", 1]] });
+    render(<TripsPage />);
+    expect(stripColours("Someday")).toEqual([rgb(SEASON_HEX.shoulder)]);
+
+    await passMidnight();
+    expect(stripColours("Someday")).toEqual([rgb(SEASON_HEX.wet)]);
+  });
+
+  it("colours each card by its page's today, not the clock", () => {
+    const trip = createTrip("Someday", { stops: [["peru-cusco", 1]] })!;
+    render(<TripCard trip={trip} active={false} today={new Date(2027, 6, 15)} />);
+    expect(stripColours("Someday")).toEqual([rgb(SEASON_HEX.dry)]);
+  });
+});
+
+describe("a trip's journal left open into a new day", () => {
+  // While a trip is under way, a new journal entry or expense is for today.
+  // That day was worked out once, so a journal left open overnight offered
+  // yesterday, and each form kept whatever day it had first.
+  const dayFields = () => ({
+    journal: (document.getElementById("entry-day") as HTMLInputElement).value,
+    expense: (document.getElementById("expense-day") as HTMLInputElement).value,
+  });
+
+  /** Under way: October 20 to November 10. */
+  const underWay = () =>
+    createTrip("Booked", {
+      stops: [["peru-cusco", 1]],
+      mode: "booked",
+      bookedDates: [{ start: "2026-10-20", end: "2026-11-10" }],
+    })!;
+
+  async function openJournal(trip = underWay()) {
+    render(<TripJournalView tripId={trip.id} />);
+    await act(async () => {});
+    return trip;
+  }
+
+  it("offers the new day for a new entry and expense after midnight", async () => {
+    await openJournal();
+    expect(dayFields()).toEqual({ journal: "2026-10-31", expense: "2026-10-31" });
+
+    await passMidnight();
+    expect(dayFields()).toEqual({ journal: "2026-11-01", expense: "2026-11-01" });
+  });
+
+  // A trip with no start month is drawn from this month, so its dates have to
+  // move on too: drawn from October, it would have ended at midnight.
+  it("does the same for a trip with no start month", async () => {
+    await openJournal(createTrip("Someday", { stops: [["peru-cusco", 1]] })!);
+    expect(dayFields()).toEqual({ journal: "2026-10-31", expense: "2026-10-31" });
+
+    await passMidnight();
+    expect(dayFields()).toEqual({ journal: "2026-11-01", expense: "2026-11-01" });
+  });
+
+  it("keeps a day picked by hand, and an expense partly entered", async () => {
+    await openJournal();
+    fireEvent.change(document.getElementById("entry-day")!, { target: { value: "2026-10-25" } });
+    fireEvent.change(document.getElementById("expense-amount")!, { target: { value: "12" } });
+
+    await passMidnight();
+    expect(dayFields()).toEqual({ journal: "2026-10-25", expense: "2026-10-31" });
+  });
+
+  // Review finding: only the amount counted, so an expense started with its
+  // note moved to the next day.
+  it("keeps the day of an expense with only its note filled in", async () => {
+    await openJournal();
+    fireEvent.change(document.getElementById("expense-note")!, {
+      target: { value: "Dinner at the market" },
+    });
+
+    await passMidnight();
+    expect(dayFields()).toEqual({ journal: "2026-11-01", expense: "2026-10-31" });
+  });
+
+  // Second review: an expense set up with a currency and rate but no amount
+  // yet counted as idle, so at midnight its day moved on. And the currency
+  // went back to the itinerary's whenever the journal worked its stops out
+  // afresh, taking the rate with it, even with the day held.
+  it("keeps the day, currency and rate of an expense being set up", async () => {
+    await openJournal();
+    const currency = screen.getByRole("combobox", { name: "Currency" }) as HTMLSelectElement;
+    expect(currency.value).toBe("PEN");
+    fireEvent.change(currency, { target: { value: "EUR" } });
+    const rate = () => document.getElementById("expense-rate") as HTMLInputElement;
+    fireEvent.change(rate(), { target: { value: "0.92" } });
+
+    await passMidnight();
+    expect(dayFields().expense).toBe("2026-10-31");
+    expect(currency.value).toBe("EUR");
+    expect(rate().value).toBe("0.92");
+  });
+
+  it("keeps the day of a receipt scanned but not yet added", async () => {
+    await openJournal();
+    fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+    expect((document.getElementById("expense-amount") as HTMLInputElement).value).toBe("12.50");
+
+    await passMidnight();
+    expect(dayFields()).toEqual({ journal: "2026-11-01", expense: "2026-10-31" });
+  });
+
+  // Second review: on a day between two stays, a travel day say, the forms
+  // offered the trip's first day, weeks back.
+  it("offers today on a day between two stays", async () => {
+    await openJournal(
+      createTrip("Two stays", {
+        stops: [["peru-cusco", 1], ["japan-kyoto", 1]],
+        mode: "booked",
+        bookedDates: [
+          { start: "2026-10-10", end: "2026-10-30" },
+          { start: "2026-11-03", end: "2026-11-20" },
+        ],
+      })!
+    );
+    expect(dayFields()).toEqual({ journal: "2026-10-31", expense: "2026-10-31" });
+
+    await passMidnight();
+    expect(dayFields()).toEqual({ journal: "2026-11-01", expense: "2026-11-01" });
+  });
+
+  // Review finding: the form went on to the new default while it was held, so
+  // once the entry was added it never caught up, and offered yesterday again.
+  it("keeps the day of an entry started before midnight, and offers the new day next", async () => {
+    const trip = await openJournal();
+    fireEvent.change(screen.getByRole("textbox", { name: "Journal entry" }), {
+      target: { value: "Rain all morning" },
+    });
+    fireEvent.change(document.getElementById("expense-amount")!, { target: { value: "12" } });
+
+    await passMidnight();
+    expect(dayFields()).toEqual({ journal: "2026-10-31", expense: "2026-10-31" });
+    fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(listEntries(trip.id).map((entry) => entry.day)).toEqual(["2026-10-31"]);
+    expect(listExpenses(trip.id).map((expense) => expense.day)).toEqual(["2026-10-31"]);
+    expect(dayFields()).toEqual({ journal: "2026-11-01", expense: "2026-11-01" });
+  });
+
+  // Review finding: after editing an older row, each form stayed on that row's
+  // day, so it never followed the default again.
+  it.each([
+    ["journal's saved, expense's cancelled", "Save changes", "Cancel"],
+    ["journal's cancelled, expense's saved", "Cancel", "Save changes"],
+  ])(
+    "goes back to its day after an edit, and catches up if midnight passed meanwhile (%s)",
+    async (_, finishJournal, finishExpense) => {
+      const trip = underWay();
+      saveEntry(trip.id, { day: "2026-10-25", text: "Market day" });
+      saveExpense(trip.id, { day: "2026-10-25", amountCents: 1200, category: "food" });
+      await openJournal(trip);
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Edit .*expense/ }));
+      expect(dayFields()).toEqual({ journal: "2026-10-25", expense: "2026-10-25" });
+
+      await passMidnight();
+      // The journal's buttons come first.
+      fireEvent.click(screen.getAllByRole("button", { name: finishJournal })[0]);
+      fireEvent.click(screen.getByRole("button", { name: finishExpense }));
+      expect(dayFields()).toEqual({ journal: "2026-11-01", expense: "2026-11-01" });
+    }
+  );
+
+  // Review finding: once a trip has ended, its default falls back to its first
+  // day, so at the midnight it ended the forms jumped weeks back.
+  it("keeps the last day of a trip that ends at midnight", async () => {
+    await openJournal(
+      createTrip("Booked", {
+        stops: [["peru-cusco", 1]],
+        mode: "booked",
+        bookedDates: [{ start: "2026-10-20", end: "2026-11-01" }],
+      })!
+    );
+    expect(dayFields()).toEqual({ journal: "2026-10-31", expense: "2026-10-31" });
+
+    await passMidnight();
+    expect(dayFields()).toEqual({ journal: "2026-10-31", expense: "2026-10-31" });
+  });
+
+  // Review finding: a trip planned by month is next year's once its start
+  // month has passed, as on the calendar and trip page, so at the first
+  // midnight of a new month the forms jumped to next October.
+  it("keeps its day when a trip planned from October reaches November", async () => {
+    await openJournal(createTrip("Andes", { start: 10, stops: [["peru-cusco", 2]] })!);
+    expect(dayFields()).toEqual({ journal: "2026-10-31", expense: "2026-10-31" });
+
+    await passMidnight();
+    expect(dayFields()).toEqual({ journal: "2026-10-31", expense: "2026-10-31" });
   });
 });

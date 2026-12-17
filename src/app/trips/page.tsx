@@ -25,11 +25,18 @@ import {
   ensureActiveTripId,
 } from "@/lib/active-trip";
 import { TripCard } from "@/components/TripCard";
+import { useToday } from "@/lib/use-today";
 import { useRouter } from "next/navigation";
 
 export default function TripsPage() {
   const router = useRouter();
-  const [trips, setTrips] = useState<SavedTripLite[]>([]);
+  // null until the saved trips have been read. The server can't see them, nor
+  // the page while it hydrates, and the "Start your first trip" shown until
+  // then flashed up for everyone who has trips.
+  const [trips, setTrips] = useState<SavedTripLite[] | null>(null);
+  // Today in the visitor's browser, for the cards (see TripCard). Null only
+  // while the page hydrates.
+  const today = useToday();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState(false);
 
@@ -70,7 +77,7 @@ export default function TripsPage() {
     router.push(`/trips/${t.id}`);
   };
 
-  const count = trips.length;
+  const count = trips?.length ?? 0;
 
   return (
     <div>
@@ -80,9 +87,11 @@ export default function TripsPage() {
             My trips
           </h1>
           <p className="mt-1 text-slate-600">
-            {count === 0
-              ? "Plan and save your trips here."
-              : `${count} ${count === 1 ? "trip" : "trips"}`}
+            {trips === null
+              ? "\u00a0"
+              : count === 0
+                ? "Plan and save your trips here."
+                : `${count} ${count === 1 ? "trip" : "trips"}`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -107,7 +116,13 @@ export default function TripsPage() {
         </p>
       )}
 
-      {count === 0 ? (
+      {trips === null || !today ? (
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2" aria-busy="true">
+          <span className="sr-only">Loading your trips…</span>
+          <div className="h-52 animate-pulse rounded-2xl bg-slate-100" />
+          <div className="h-52 animate-pulse rounded-2xl bg-slate-100" />
+        </div>
+      ) : count === 0 ? (
         // Empty state: a dashed-border card inviting creation, echoing
         // RegionCard's visual language.
         <div className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-16 text-center text-slate-500">
@@ -139,7 +154,7 @@ export default function TripsPage() {
       ) : (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
           {trips.map((trip) => (
-            <TripCard key={trip.id} trip={trip} active={trip.id === activeId} />
+            <TripCard key={trip.id} trip={trip} active={trip.id === activeId} today={today} />
           ))}
         </div>
       )}

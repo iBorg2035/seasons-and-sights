@@ -12,6 +12,7 @@ import { SeasonBadge } from "@/components/SeasonBadge";
 import { DestinationImage } from "@/components/DestinationImage";
 import { createTrip } from "@/lib/saved-trips";
 import { setActiveTripId } from "@/lib/active-trip";
+import { useToday } from "@/lib/use-today";
 
 function fmtDate(d: Date): string {
   return d.toLocaleDateString("en-US", {
@@ -31,6 +32,10 @@ export function SharedTripView({ token }: { token: string }) {
     "loading" | "missing" | "error" | Loaded
   >("loading");
   const [saveError, setSaveError] = useState(false);
+  // Today in the visitor's browser: a trip with no start month is drawn from
+  // this month, and moves on with it at midnight (see useToday). Null only
+  // while the page hydrates, when the trip is still loading anyway.
+  const today = useToday();
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -65,7 +70,7 @@ export function SharedTripView({ token }: { token: string }) {
     router.push(`/trips/${trip.id}`);
   }
 
-  if (state === "loading") {
+  if (state === "loading" || !today) {
     return <div className="h-48 animate-pulse rounded-2xl bg-slate-100" />;
   }
 
@@ -105,9 +110,9 @@ export function SharedTripView({ token }: { token: string }) {
   }
 
   // tripSlimLegs/tripDateRanges both normalise the start month internally, so
-  // a trip shared with a flexible start (`start: 0`) is handled for free.
-  const legs = tripSlimLegs(state);
-  const ranges = tripDateRanges(state, legs);
+  // a trip shared with a flexible start (`start: 0`) is drawn from today's month.
+  const legs = tripSlimLegs(state, today);
+  const ranges = tripDateRanges(state, legs, today);
 
   return (
     <div className="space-y-6">
