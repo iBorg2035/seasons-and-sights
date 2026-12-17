@@ -385,7 +385,7 @@ export function TripView({
    */
   const switchMode = useCallback(
     (next: "planning" | "booked", alreadyConfirmed = false) => {
-      if (!trip) return;
+      if (!trip || !today) return;
       if (next === "planning") {
         // Keep bookedDates in storage so switching back restores the dates
         // rather than making the user re-enter them.
@@ -401,7 +401,7 @@ export function TripView({
       if (
         !alreadyConfirmed &&
         !trip.bookedDates?.some((d) => d != null) &&
-        wouldReorder(trip.stops, tripSlimLegs(trip)) &&
+        wouldReorder(trip.stops, tripSlimLegs(trip, today)) &&
         !window.confirm(
           "Setting exact dates will also reorder your stops into the sequence " +
             "that suits the seasons. Continue?"
@@ -420,17 +420,21 @@ export function TripView({
         // trip already marked booked would be planned from its (still empty)
         // dates — yielding zero-length stays and no reorder, instead of the
         // derived plan we mean to commit.
-        const legs = tripSlimLegs(t);
+        const legs = tripSlimLegs(t, today);
         // A trip with no start month starts today, not on a 1st already gone
-        // (see lockInRanges); the toggle's confirm says so beforehand.
-        const ranges = lockInRanges(t, legs);
+        // (see lockInRanges); the toggle's confirm says so beforehand. It's
+        // the page's today, as in that confirm, so the dates committed are
+        // the ones it showed. The page re-reads the date when the visitor
+        // clicks (see useToday), so it's today's real date, even after the
+        // computer slept through midnight.
+        const ranges = lockInRanges(t, legs, today);
         const seeded = seedBookedDates(t.stops, legs, ranges);
         t.stops = seeded.stops;
         t.bookedDates = seeded.bookedDates;
         t.mode = "booked";
       });
     },
-    [trip, editDraft]
+    [trip, today, editDraft]
   );
 
   /**

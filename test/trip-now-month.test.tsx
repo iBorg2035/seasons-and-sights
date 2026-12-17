@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { getSlimRegion } from "@/data/regions-slim";
 import { createTrip } from "@/lib/saved-trips";
 import { MONTH_NAMES } from "@/lib/season";
@@ -92,6 +92,22 @@ describe("the trip calendar left open into a new month", () => {
     expect(currentMonth()).toEqual(["Nov"]);
   });
 
+  // Review finding: timers don't run while the computer sleeps, so with the
+  // lid closed through midnight the page stayed on yesterday for hours.
+  it("moves on within a minute of waking, after sleeping through midnight", async () => {
+    vi.setSystemTime(new Date(2026, 9, 31, 22, 0));
+    createTrip("Andes", { start: 10, stops: [["peru-cusco", 2]] });
+    render(<CalendarView />);
+    expect(currentMonth()).toEqual(["Oct"]);
+
+    // Asleep until 07:00: the clock moves on, no timer runs.
+    vi.setSystemTime(new Date(2026, 10, 1, 7, 0));
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(currentMonth()).toEqual(["Nov"]);
+  });
+
   it("moves the bars of a trip with no start month on with it", async () => {
     // Planned from the current month: October, when Cusco is in shoulder
     // season, then November, when it's wet.
@@ -149,6 +165,38 @@ describe("a trip page left open into a new month", () => {
     await passMidnight();
     expect(section("route")).toContain(`You're in ${kyoto.name} — day 1 of 30`);
     expect(section("nearby")).toContain(`Near ${kyoto.name}`);
+  });
+});
+
+describe("locking in a trip's dates", () => {
+  // Review findings: the lock-in prompt took the page's today while locking in
+  // read the clock, so the two could disagree. Once both took the page's
+  // today, a computer asleep through midnight left the page on yesterday, and
+  // the trip was locked in from a day already gone. The page now re-reads the
+  // date when the visitor clicks, before acting on it.
+  it("starts from today's real date after a night asleep, as its prompt then says", async () => {
+    vi.setSystemTime(new Date(2026, 9, 31, 22, 0));
+    const trip = createTrip("Someday", { stops: [["peru-cusco", 1]] })!;
+    render(<TripView tripId={trip.id} />);
+    await act(async () => {});
+    const lockIn = () => screen.getAllByRole("button", { name: "Lock in dates" });
+    // The toggle asks first; the second "Lock in dates" commits.
+    fireEvent.pointerDown(lockIn()[0]);
+    fireEvent.click(lockIn()[0]);
+    expect(screen.getByText(/its dates start today, Oct 31\./)).toBeTruthy();
+
+    // The lid closes overnight: the clock moves on, no timer runs, and the
+    // page still says October 31.
+    vi.setSystemTime(new Date(2026, 10, 1, 7, 0));
+    expect(screen.getByText(/its dates start today, Oct 31\./)).toBeTruthy();
+
+    // The pointer going down on "Lock in dates" re-reads the date first.
+    fireEvent.pointerDown(lockIn().at(-1)!);
+    expect(screen.getByText(/its dates start today, Nov 1\./)).toBeTruthy();
+    fireEvent.click(lockIn().at(-1)!);
+    await act(async () => {});
+    expect(screen.getByText("From Nov 1, 2026")).toBeTruthy();
+    expect(screen.getByText(/You're in .* day\s*1\s*of/)).toBeTruthy();
   });
 });
 

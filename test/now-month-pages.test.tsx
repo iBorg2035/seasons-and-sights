@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, type ReactElement } from "react";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
+import { act, useLayoutEffect, type ReactElement } from "react";
 import { renderToString } from "react-dom/server";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { REGIONS_SLIM, getSlimRegion } from "@/data/regions-slim";
-import { MONTH_NAMES, climateForMonth, seasonFitScore } from "@/lib/season";
-import { useNowMonth } from "@/lib/use-today";
+import { MONTH_NAMES, climateForMonth, monthOf, seasonFitScore } from "@/lib/season";
+import { useNowMonth, useToday } from "@/lib/use-today";
 import { ExploreGrid } from "@/components/ExploreGrid";
 import { WhenToGoView } from "@/components/WhenToGoView";
 import { WhereCanIGoView } from "@/components/WhereCanIGoView";
@@ -40,6 +40,14 @@ const cusco = getSlimRegion("peru-cusco")!;
 const MONTHS: readonly string[] = MONTH_NAMES;
 
 let hydrated: Root | undefined;
+
+// React's act() calls Math.random once, the first time it waits for a task (to
+// reach Node's setImmediate). Get that out of the way before any test, so the
+// tests that count Math.random calls, one per /surprise roll, count only the
+// page's, whatever order the tests run in.
+beforeAll(async () => {
+  await act(async () => {});
+});
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -245,6 +253,16 @@ describe("a page opened in a new month", { timeout: 30_000 }, () => {
     ]);
   });
 
+  // Review question: why send each month's climate note? The card's season
+  // strip shows it when you hover a month, so it has to stay.
+  it("a country page: keeps the month notes its cards show on hover", () => {
+    const month = MONTHS.findIndex((_, i) => climateForMonth(cusco, i + 1).note) + 1;
+    expect(month).toBeGreaterThan(0);
+    const { container } = render(<RegionCard region={cardRegion(cusco)} nowMonth={11} />);
+    const titles = [...container.querySelectorAll("[title]")].map((el) => el.getAttribute("title"));
+    expect(titles).toContain(`${MONTHS[month - 1]}: ${climateForMonth(cusco, month).note}`);
+  });
+
   // Review finding: the pick was rolled for the server's month on hydrating,
   // then replaced by one for the visitor's a moment later.
   it("/surprise: rolls its first pick once, for the visitor's month", async () => {
@@ -328,7 +346,82 @@ describe("/surprise left open into a new month", () => {
   });
 });
 
+describe("useToday", () => {
+  // Review finding: after a night asleep, a page could show yesterday for
+  // hours: timers don't run while the computer sleeps, and the tab being shown
+  // again was the only other cue to look at the date.
+  it.each([
+    ["the window is focused", () => window.dispatchEvent(new Event("focus"))],
+    ["the page comes back from the back/forward cache", () => window.dispatchEvent(new Event("pageshow"))],
+    ["the tab is shown", () => document.dispatchEvent(new Event("visibilitychange"))],
+    ["the visitor clicks", () => fireEvent.pointerDown(document.body)],
+    ["the visitor presses a key", () => fireEvent.keyDown(document.body)],
+  ])("re-reads the date when %s", (_, cue) => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(2026, 9, 31, 22, 0));
+    function Today() {
+      const today = useToday();
+      return <span>{today ? `${monthOf(today)}/${today.getDate()}` : "?"}</span>;
+    }
+    const { container } = render(<Today />);
+    expect(container.textContent).toBe("10/31");
+
+    // Asleep overnight: the clock moves on, no timer runs.
+    vi.setSystemTime(new Date(2026, 10, 1, 7, 0));
+    expect(container.textContent).toBe("10/31");
+    act(() => cue());
+    expect(container.textContent).toBe("11/1");
+  });
+});
+
 describe("useNowMonth", () => {
+  // Review finding: useToday and useNowMonth each kept their own midnight
+  // timer, so at the start of a month one component could move on a render
+  // before another on the same page.
+  it("moves on at midnight in the same render as useToday, everywhere on the page", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(2026, 9, 31, 23, 59, 30)); // 30 seconds before November
+    const painted: string[] = [];
+    function Day() {
+      const today = useToday();
+      useLayoutEffect(() => {
+        painted.push(document.body.textContent ?? "");
+      });
+      return <span>day {today ? monthOf(today) : "?"} </span>;
+    }
+    function Month() {
+      const month = useNowMonth(10);
+      useLayoutEffect(() => {
+        painted.push(document.body.textContent ?? "");
+      });
+      return <span>month {month}</span>;
+    }
+    const { container } = render(
+      <>
+        <Day />
+        <Month />
+      </>
+    );
+    expect(container.textContent).toBe("day 10 month 10");
+
+    // Outside act, like the browser: each timer fires as its own task, and
+    // React renders what it was told before the next one runs.
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const actEnvironment = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+    }
+    await act(async () => {});
+    expect(container.textContent).toBe("day 11 month 11");
+    // When the timer fires, never one month on screen next to the other.
+    expect(painted.filter((text) => text.includes("10") && text.includes("11"))).toEqual([]);
+  });
+
   // Review finding: it re-rendered after every hydration, even in the
   // server's month, which drew every card on the home page twice.
   it("doesn't render again after hydrating in the server's month", async () => {
