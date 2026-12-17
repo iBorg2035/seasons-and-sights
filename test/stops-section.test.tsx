@@ -38,6 +38,7 @@ function Harness({ tripId }: { tripId: string }) {
   const [trip, setTrip] = useState<SavedTripLite>(() => getTrip(tripId)!);
   return (
     <StopsSection
+      today={new Date()}
       trip={trip}
       onEdit={(mutate) => setTrip((t) => editedTrip(t, mutate))}
     />

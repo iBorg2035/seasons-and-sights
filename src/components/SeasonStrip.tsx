@@ -1,4 +1,4 @@
-import type { Region } from "@/types";
+import type { ClimateRegion } from "@/lib/season";
 import { MONTH_NAMES, SEASON_META, climateForMonth } from "@/lib/season";
 
 const ALL_SEASONS = ["dry", "shoulder", "wet"] as const;
@@ -20,7 +20,7 @@ export function SeasonStrip({
   onSelectMonth,
   showLegend = true,
 }: {
-  region: Region;
+  region: ClimateRegion;
   /** 1-based month to ring on a static strip (e.g. the current month). */
   highlightMonth?: number;
   /** 1-based month to ring when interactive. */

@@ -14,14 +14,22 @@ import {
   bestMonths,
   formatUsd,
 } from "@/lib/season";
+import { useNowMonth } from "@/lib/use-today";
 import type { Continent } from "@/types";
 
 export function WhereCanIGoView({
-  initialMonth,
+  serverMonth,
 }: {
-  initialMonth: number;
+  /**
+   * The month the server rendered as "now". The visitor's own month replaces
+   * it once the browser knows it (see useNowMonth).
+   */
+  serverMonth: number;
 }) {
-  const [month, setMonth] = useState(initialMonth);
+  const nowMonth = useNowMonth(serverMonth);
+  // Defaults to the visitor's month; a month they pick stays picked.
+  const [picked, setPicked] = useState<number | null>(null);
+  const month = picked ?? nowMonth;
   const [maxBudget, setMaxBudget] = useState<number | "">(100);
   const [continent, setContinent] = useState<"any" | Continent>("any");
 
@@ -51,7 +59,7 @@ export function WhereCanIGoView({
           </label>
           <select
             value={month}
-            onChange={(e) => setMonth(Number(e.target.value))}
+            onChange={(e) => setPicked(Number(e.target.value))}
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
           >
             {MONTH_NAMES_LONG.map((name, i) => (

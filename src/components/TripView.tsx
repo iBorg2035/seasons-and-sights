@@ -26,6 +26,7 @@ import {
   ACTIVE_TRIP_EVENT,
 } from "@/lib/active-trip";
 import { useAuth } from "@/lib/contexts/auth-context";
+import { useToday } from "@/lib/use-today";
 import {
   upsertRemoteTrip,
   type SavedTrip,
@@ -85,6 +86,10 @@ export function TripView({
 }) {
   const router = useRouter();
   const { user } = useAuth();
+  // Today in the visitor's browser, read once here and passed to every section
+  // that works out dates from it, so they agree and all move on together at
+  // midnight (see useToday). A trip with no start month is planned from it.
+  const today = useToday();
   // The working copy shown and edited on this page. Nothing reaches storage
   // until Save. `saved` is the last committed copy, kept so the page can tell
   // whether there are real changes and can discard back to it.
@@ -380,7 +385,7 @@ export function TripView({
    */
   const switchMode = useCallback(
     (next: "planning" | "booked", alreadyConfirmed = false) => {
-      if (!trip) return;
+      if (!trip || !today) return;
       if (next === "planning") {
         // Keep bookedDates in storage so switching back restores the dates
         // rather than making the user re-enter them.
@@ -396,7 +401,7 @@ export function TripView({
       if (
         !alreadyConfirmed &&
         !trip.bookedDates?.some((d) => d != null) &&
-        wouldReorder(trip.stops, tripSlimLegs(trip)) &&
+        wouldReorder(trip.stops, tripSlimLegs(trip, today)) &&
         !window.confirm(
           "Setting exact dates will also reorder your stops into the sequence " +
             "that suits the seasons. Continue?"
@@ -415,17 +420,21 @@ export function TripView({
         // trip already marked booked would be planned from its (still empty)
         // dates — yielding zero-length stays and no reorder, instead of the
         // derived plan we mean to commit.
-        const legs = tripSlimLegs(t);
+        const legs = tripSlimLegs(t, today);
         // A trip with no start month starts today, not on a 1st already gone
-        // (see lockInRanges); the toggle's confirm says so beforehand.
-        const ranges = lockInRanges(t, legs);
+        // (see lockInRanges); the toggle's confirm says so beforehand. It's
+        // the page's today, as in that confirm, so the dates committed are
+        // the ones it showed. The page re-reads the date when the visitor
+        // clicks (see useToday), so it's today's real date, even after the
+        // computer slept through midnight.
+        const ranges = lockInRanges(t, legs, today);
         const seeded = seedBookedDates(t.stops, legs, ranges);
         t.stops = seeded.stops;
         t.bookedDates = seeded.bookedDates;
         t.mode = "booked";
       });
     },
-    [trip, editDraft]
+    [trip, today, editDraft]
   );
 
   /**
@@ -518,7 +527,8 @@ export function TripView({
     router.push("/trips");
   }
 
-  if (!loaded) {
+  // today is known by the time the trip has loaded: both wait for the browser.
+  if (!loaded || !today) {
     return <div className="h-40 animate-pulse rounded-2xl bg-slate-100" />;
   }
 
@@ -797,6 +807,7 @@ export function TripView({
           <h2 className="mb-4 text-lg font-semibold text-slate-900">Route</h2>
           <RouteSection
             trip={trip}
+            today={today}
             onStartChange={(month) => {
               editDraft((t) => {
                 t.start = month;
@@ -815,6 +826,7 @@ export function TripView({
               alreadyConfirmed; switchMode holds the rest of the logic. */}
           <TripModeToggle
             trip={trip}
+            today={today}
             onSwitch={(next) => switchMode(next, true)}
           />
           <h2 className="mb-4 text-lg font-semibold text-slate-900">
@@ -825,6 +837,7 @@ export function TripView({
           </h2>
           <StopsSection
             trip={trip}
+            today={today}
             onEdit={editDraft}
             onLockInDates={() => switchMode("booked")}
             reservations={reservations}
@@ -849,12 +862,12 @@ export function TripView({
           {/* Keyed on the trip so a client-side move between two /trips/[id]
               pages remounts it, rather than leaving the previous trip's
               places on screen while the new origin resolves. */}
-          <NearbySection key={trip.id} trip={trip} />
+          <NearbySection key={trip.id} trip={trip} today={today} />
         </section>
 
         <section id="map" className="scroll-mt-[var(--trip-sticky-offset,8rem)]">
           <h2 className="mb-4 text-lg font-semibold text-slate-900">Map</h2>
-          <MapSection trip={trip} />
+          <MapSection trip={trip} today={today} />
         </section>
       </main>
 

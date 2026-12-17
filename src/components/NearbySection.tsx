@@ -62,7 +62,15 @@ interface Loaded {
  * stale). A blank section on a bad connection would make it useless exactly
  * when it is needed.
  */
-export function NearbySection({ trip }: { trip: SavedTripLite }) {
+export function NearbySection({
+  trip,
+  today,
+}: {
+  trip: SavedTripLite;
+  /** Today in the visitor's browser, from the trip page (see useToday). Picks the stop to search
+   *  around when there's no location. */
+  today: Date;
+}) {
   const [category, setCategory] = useState<NearbyCategory>("coffee");
   const [radiusM, setRadiusM] = useState<number>(RADII[0].m);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -74,10 +82,10 @@ export function NearbySection({ trip }: { trip: SavedTripLite }) {
   const geo = useGeolocation();
 
   const stopOrigin = useMemo(() => {
-    const legs = tripSlimLegs(trip);
-    const ranges = tripDateRanges(trip, legs);
-    return fallbackOrigin(legs, ranges);
-  }, [trip]);
+    const legs = tripSlimLegs(trip, today);
+    const ranges = tripDateRanges(trip, legs, today);
+    return fallbackOrigin(legs, ranges, today);
+  }, [trip, today]);
 
   const origin: NearbyOrigin | null =
     geo.status === "ok" && geo.coords

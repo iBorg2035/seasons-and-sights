@@ -79,14 +79,14 @@ describe("a trip's length", () => {
   });
 
   it("in the route header counts how long stays last, not the months they touch", () => {
-    const { container } = render(<RouteSection trip={weekThenMonths} />);
+    const { container } = render(<RouteSection today={new Date()} trip={weekThenMonths} />);
     const text = container.textContent ?? "";
     expect(text).toContain("2 months, 1 week total");
     expect(text).not.toMatch(/\d+ months? total/);
   });
 
   it("under the route map reads the same", () => {
-    const { container } = render(<MapSection trip={weekThenMonths} />);
+    const { container } = render(<MapSection today={new Date()} trip={weekThenMonths} />);
     expect(container.textContent ?? "").toContain("2 months, 1 week · starting");
   });
 });

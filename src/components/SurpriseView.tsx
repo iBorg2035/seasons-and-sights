@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { Continent } from "@/types";
 import { REGIONS_SLIM, type SlimRegion } from "@/data/regions-slim";
@@ -14,11 +14,23 @@ import {
   climateForMonth,
   seasonFitScore,
 } from "@/lib/season";
+import { useNowMonth, useToday } from "@/lib/use-today";
 
 const CONTINENTS: (Continent | "any")[] = ["any", ...CONTINENT_ORDER];
 
-export function SurpriseView({ initialMonth }: { initialMonth: number }) {
-  const [month, setMonth] = useState(initialMonth);
+export function SurpriseView({
+  serverMonth,
+}: {
+  /**
+   * The month the server rendered as "now". The visitor's own month replaces
+   * it once the browser knows it (see useNowMonth).
+   */
+  serverMonth: number;
+}) {
+  const nowMonth = useNowMonth(serverMonth);
+  // Defaults to the visitor's month; a month they pick stays picked.
+  const [picked, setPicked] = useState<number | null>(null);
+  const month = picked ?? nowMonth;
   const [continent, setContinent] = useState<Continent | "any">("any");
   const [pick, setPick] = useState<SlimRegion | null>(null);
   const [rollCount, setRollCount] = useState(0);
@@ -32,15 +44,30 @@ export function SurpriseView({ initialMonth }: { initialMonth: number }) {
       .sort((a, b) => seasonFitScore(b, month) - seasonFitScore(a, month));
   }, [month, continent]);
 
-  // Re-roll whenever the filters change or the user shuffles.
+  // Not while the page still shows the server's month: the visitor's can be a
+  // different one, and the pick would change under them a moment later.
+  const monthKnown = useToday() !== null;
+
+  // What the visitor had asked for at the last roll. If that hasn't changed,
+  // the clock moved the month on (midnight on the 1st, with no month picked).
+  const rolledFor = useRef<string | null>(null);
+
+  // Re-roll whenever the filters change or the user shuffles. When only the
+  // clock moved, keep the pick if it still suits the new month, rather than
+  // swap it under someone reading it.
   useEffect(() => {
+    if (!monthKnown) return;
     const dry = candidates.filter(
       (r) => climateForMonth(r, month).season === "dry"
     );
     const pool = dry.length ? dry : candidates;
+    const asked = `${rollCount}|${continent}|${picked}`;
+    const onlyTheClockMoved = rolledFor.current === asked;
+    rolledFor.current = asked;
+    if (onlyTheClockMoved && pick && pool.some((r) => r.id === pick.id)) return;
     setPick(pool.length ? pool[Math.floor(Math.random() * pool.length)] : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candidates, rollCount]);
+  }, [candidates, rollCount, monthKnown]);
 
   const others = candidates.filter((r) => r.id !== pick?.id).slice(0, 6);
   const monthName = MONTH_NAMES_LONG[month - 1];
@@ -58,7 +85,7 @@ export function SurpriseView({ initialMonth }: { initialMonth: number }) {
               return (
                 <button
                   key={label}
-                  onClick={() => setMonth(value)}
+                  onClick={() => setPicked(value)}
                   aria-pressed={value === month}
                   className={`rounded-lg py-1.5 text-sm font-medium transition ${
                     value === month

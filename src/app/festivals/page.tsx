@@ -7,7 +7,10 @@ export const metadata = {
     "A month-by-month calendar of marquee festivals across Asia, the Americas, Europe, Africa, and Oceania — from Carnival to cherry blossom to Diwali.",
 };
 
-// Regenerate daily so the "this month" highlight stays current.
+// Regenerate in the background ~daily. The browser corrects "now" to the
+// visitor's own month (useNowMonth), so this only limits how long the
+// server's HTML, which crawlers and the first paint see, can show the wrong
+// month.
 export const revalidate = 86400;
 
 export default function FestivalsPage() {
@@ -24,7 +27,7 @@ export default function FestivalsPage() {
         </p>
       </section>
 
-      <FestivalsView initialMonth={monthOf()} />
+      <FestivalsView serverMonth={monthOf()} />
     </div>
   );
 }

@@ -15,12 +15,24 @@ import {
   crowdForMonth,
   formatUsd,
 } from "@/lib/season";
+import { useNowMonth } from "@/lib/use-today";
 
 const MAX = 3;
 
-export function CompareView({ initialMonth }: { initialMonth: number }) {
+export function CompareView({
+  serverMonth,
+}: {
+  /**
+   * The month the server rendered as "now". The visitor's own month replaces
+   * it once the browser knows it (see useNowMonth).
+   */
+  serverMonth: number;
+}) {
   const [ids, setIds] = useState<string[]>([]);
-  const [month, setMonth] = useState(initialMonth);
+  const nowMonth = useNowMonth(serverMonth);
+  // Defaults to the visitor's month; a month they pick stays picked.
+  const [picked, setPicked] = useState<number | null>(null);
+  const month = picked ?? nowMonth;
 
   const toggle = (id: string) =>
     setIds((prev) =>
@@ -90,7 +102,7 @@ export function CompareView({ initialMonth }: { initialMonth: number }) {
               return (
                 <button
                   key={label}
-                  onClick={() => setMonth(value)}
+                  onClick={() => setPicked(value)}
                   aria-pressed={value === month}
                   className={`rounded-lg py-1.5 text-sm font-medium transition ${
                     value === month

@@ -45,7 +45,7 @@ const newTrip: SavedTripLite = {
 
 describe("a trip with no start month", () => {
   it("doesn't claim the traveler is already there", () => {
-    const { container } = render(<RouteSection trip={newTrip} />);
+    const { container } = render(<RouteSection today={new Date()} trip={newTrip} />);
     const text = container.textContent ?? "";
     expect(text).not.toContain("You're in");
     expect(text).not.toContain("spent so far");
@@ -58,7 +58,7 @@ describe("a trip with no start month", () => {
       category: "lodging",
       note: "Deposit",
     });
-    const { container } = render(<RouteSection trip={newTrip} />);
+    const { container } = render(<RouteSection today={new Date()} trip={newTrip} />);
     const text = container.textContent ?? "";
     expect(text).toContain("$120.00 spent");
     expect(text).not.toContain("estimated for the days so far");
@@ -67,7 +67,7 @@ describe("a trip with no start month", () => {
 
 describe("a trip whose dates were chosen", () => {
   it("is under way when its picked start month has begun", () => {
-    const { container } = render(<RouteSection trip={{ ...newTrip, start: 12 }} />);
+    const { container } = render(<RouteSection today={new Date()} trip={{ ...newTrip, start: 12 }} />);
     expect(container.textContent).toContain("You're in Chiang Mai");
   });
 
@@ -77,7 +77,7 @@ describe("a trip whose dates were chosen", () => {
       mode: "booked",
       bookedDates: [{ start: "2026-12-10", end: "2026-12-20" }],
     };
-    const { container } = render(<RouteSection trip={booked} />);
+    const { container } = render(<RouteSection today={new Date()} trip={booked} />);
     const text = container.textContent ?? "";
     expect(text).toContain("You're in Chiang Mai — day 6 of 10");
     // Locked-in dates aren't an estimate, even with no start month set.
@@ -129,6 +129,7 @@ describe("Booking.com dates for a stay", () => {
     vi.stubGlobal("fetch", () => Promise.reject(new Error("no network in test")));
     render(
       <StopDetail
+        today={new Date()}
         region={getSlimRegion("thailand-chiangmai")!}
         stayRange={range("2026-12-01", "2027-01-01")}
         stayLabel="your planned stay"
@@ -153,7 +154,7 @@ describe("Booking.com dates for a stay", () => {
         ["thailand-bangkok", 1],
       ],
     };
-    render(<StopsSection trip={weekFirst} onEdit={() => {}} />);
+    render(<StopsSection today={new Date()} trip={weekFirst} onEdit={() => {}} />);
     const found = checkins();
     expect(found).toHaveLength(2);
     expect(found[0]).toBe("2026-12-15");
@@ -174,7 +175,7 @@ describe("Booking.com dates for a stay", () => {
         { start: "2026-12-08", end: "2027-01-05" },
       ],
     };
-    render(<StopsSection trip={lockedIn} onEdit={() => {}} />);
+    render(<StopsSection today={new Date()} trip={lockedIn} onEdit={() => {}} />);
     expect(checkins()).toEqual(["2026-12-01", "2026-12-15"]);
   });
 });

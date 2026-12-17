@@ -59,7 +59,7 @@ describe("switching category while a lookup is out", () => {
   it("shows the category picked last, even when the older answer arrives after it", async () => {
     const net = slowNetwork();
     vi.stubGlobal("fetch", net.fetch);
-    render(<NearbySection trip={trip} />);
+    render(<NearbySection today={new Date()} trip={trip} />);
     await waitFor(() => expect(net.calls).toHaveLength(1));
     expect(net.calls[0].url).toContain("category=coffee");
 
@@ -78,7 +78,7 @@ describe("switching category while a lookup is out", () => {
   it("keeps the late answer for its own category, for next time", async () => {
     const net = slowNetwork();
     vi.stubGlobal("fetch", net.fetch);
-    render(<NearbySection trip={trip} />);
+    render(<NearbySection today={new Date()} trip={trip} />);
     await waitFor(() => expect(net.calls).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: /Food/ }));
     await waitFor(() => expect(net.calls).toHaveLength(2));
@@ -98,7 +98,7 @@ describe("two refreshes in a row", () => {
   it("never let the older answer replace the newer one, on screen or saved", async () => {
     const net = slowNetwork();
     vi.stubGlobal("fetch", net.fetch);
-    render(<NearbySection trip={trip} />);
+    render(<NearbySection today={new Date()} trip={trip} />);
     await waitFor(() => expect(net.calls).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
     await waitFor(() => expect(net.calls).toHaveLength(2));

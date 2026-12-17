@@ -60,7 +60,7 @@ describe("explore month picker", { timeout: 20_000 }, () => {
   afterEach(cleanup);
 
   it("defaults to the current month and says so", () => {
-    render(<ExploreGrid />);
+    render(<ExploreGrid serverMonth={NOW} />);
     const select = screen.getByLabelText(/month to judge/i) as HTMLSelectElement;
     expect(Number(select.value)).toBe(NOW);
     expect(
@@ -69,13 +69,13 @@ describe("explore month picker", { timeout: 20_000 }, () => {
   });
 
   it("offers all twelve months", () => {
-    render(<ExploreGrid />);
+    render(<ExploreGrid serverMonth={NOW} />);
     const select = screen.getByLabelText(/month to judge/i);
     expect(within(select).getAllByRole("option")).toHaveLength(12);
   });
 
   it("filters against the chosen month, not the clock", () => {
-    render(<ExploreGrid />);
+    render(<ExploreGrid serverMonth={NOW} />);
     fireEvent.click(screen.getByRole("button", { name: /good to visit/i }));
 
     const countFor = (m: number) => expectedInSeason(m).length;
@@ -90,7 +90,7 @@ describe("explore month picker", { timeout: 20_000 }, () => {
   });
 
   it("hands the map the chosen month", () => {
-    render(<ExploreGrid />);
+    render(<ExploreGrid serverMonth={NOW} />);
     fireEvent.click(screen.getByRole("button", { name: /^map$/i }));
     expect(screen.getByTestId("worldmap").dataset.month).toBe(String(NOW));
 
@@ -99,7 +99,7 @@ describe("explore month picker", { timeout: 20_000 }, () => {
   });
 
   it("stops claiming 'now' once another month is chosen", () => {
-    render(<ExploreGrid />);
+    render(<ExploreGrid serverMonth={NOW} />);
     expect(screen.getByRole("button", { name: /good to visit now/i })).toBeTruthy();
 
     selectMonth(OTHER);

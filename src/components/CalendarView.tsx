@@ -9,6 +9,7 @@ import {
   SAVED_TRIPS_EVENT,
 } from "@/lib/saved-trips";
 import { useAuth } from "@/lib/contexts/auth-context";
+import { useToday } from "@/lib/use-today";
 import { deleteTripFromCloud } from "@/lib/supabase/trip-deletions";
 import { clearTripData } from "@/lib/local-user-data";
 import { eventsInMonthForRegions } from "@/data/events-slim";
@@ -54,17 +55,17 @@ interface Row {
   } | null;
 }
 
-function buildRow(tripData: SavedTripLite, trip: Row["trip"]): Row | null {
+function buildRow(tripData: SavedTripLite, trip: Row["trip"], today: Date): Row | null {
   const { id, name, start } = tripData;
   const chosen = tripToSlimStops(tripData);
   if (chosen.length === 0) return null;
 
-  const effectiveStart = resolveStartMonth(start);
-  const legs = tripSlimLegs(tripData);
+  const effectiveStart = resolveStartMonth(start, today);
+  const legs = tripSlimLegs(tripData, today);
 
   // Day-proportional segments from the trip's real ranges. Undated stops on a
   // booked trip yield null and simply don't draw — there's nowhere to put them.
-  const ranges = tripDateRanges(tripData, legs);
+  const ranges = tripDateRanges(tripData, legs, today);
   const segments: DaySegment[] = [];
   let drawnDays = 0;
   legs.forEach((leg, i) => {
@@ -104,17 +105,15 @@ function buildRow(tripData: SavedTripLite, trip: Row["trip"]): Row | null {
   };
 }
 
-function useRows(): Row[] {
-  const [rows, setRows] = useState<Row[]>([]);
+/**
+ * One row per trip with stops, rebuilt when the trips change and when the day
+ * does: a trip with no start month is planned from the current month, so its
+ * bars have to move on at midnight with the "today" guide.
+ */
+function useRows(today: Date | null): Row[] {
+  const [trips, setTrips] = useState<SavedTripLite[]>([]);
   useEffect(() => {
-    const sync = () => {
-      const out: Row[] = [];
-      for (const t of getSavedTrips()) {
-        const row = buildRow(t, { ...t });
-        if (row) out.push(row);
-      }
-      setRows(out);
-    };
+    const sync = () => setTrips(getSavedTrips());
     sync();
     for (const evt of [SAVED_TRIPS_EVENT, "storage"]) {
       window.addEventListener(evt, sync);
@@ -125,14 +124,28 @@ function useRows(): Row[] {
       }
     };
   }, []);
-  return rows;
+  return useMemo(() => {
+    if (!today) return [];
+    const out: Row[] = [];
+    for (const t of trips) {
+      const row = buildRow(t, { ...t }, today);
+      if (row) out.push(row);
+    }
+    return out;
+  }, [trips, today]);
 }
 
 export function CalendarView() {
-  const rows = useRows();
+  // Today in the visitor's browser. The "today" guide, the month header and the
+  // bars of a trip with no start month all follow it, and move on together at
+  // midnight (see useToday). Before, the calendar read it once when it opened,
+  // so a tab left open into a new month kept the old one. It's null only while
+  // the page hydrates, before any trips are drawn.
+  const today = useToday();
+  const nowMonth = today ? monthOf(today) : null;
+  const rows = useRows(today);
   const router = useRouter();
   const { user } = useAuth();
-  const nowMonth = useMemo(() => monthOf(), []);
   const [deleteError, setDeleteError] = useState(false);
 
   function open(row: Row) {
@@ -221,11 +234,13 @@ export function CalendarView() {
           {/* Timeline */}
           <div className="relative min-w-0 flex-1">
             {/* Today guide */}
-            <div
-              aria-hidden
-              className="pointer-events-none absolute bottom-0 top-6 w-px bg-amber-400/60"
-              style={{ left: `${((nowMonth - 0.5) / 12) * 100}%` }}
-            />
+            {nowMonth !== null && (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute bottom-0 top-6 w-px bg-amber-400/60"
+                style={{ left: `${((nowMonth - 0.5) / 12) * 100}%` }}
+              />
+            )}
             {/* Month header */}
             <div className="flex h-6">
               {MONTH_NAMES.map((m, i) => (

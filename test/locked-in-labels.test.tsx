@@ -56,7 +56,7 @@ describe("a locked-in stop with no dates yet", () => {
     expect(legQuality({ months: [], fit: 0 }).label).toBe("Dates not set");
     expect(legQuality({ months: [7], fit: 90 }).label).toBe("Dry — ideal");
 
-    render(<StopsSection trip={july} onEdit={() => {}} />);
+    render(<StopsSection today={new Date()} trip={july} onEdit={() => {}} />);
     expect(toggle("thailand-bangkok").textContent).toContain("Dates not set");
     expect(toggle("thailand-bangkok").textContent).not.toContain("Wet — risky");
     expect(toggle("peru-cusco").textContent).toContain("Dry — ideal");
@@ -74,7 +74,7 @@ describe("a locked-in stop with no dates yet", () => {
   });
 
   it("doesn't make the route summary warn about wet weather", () => {
-    render(<RouteSection trip={july} />);
+    render(<RouteSection today={new Date()} trip={july} />);
     expect(screen.getByText(/Every stop lands in dry season/)).toBeTruthy();
     expect(screen.queryByText(/Some stops hit wet weather/)).toBeNull();
   });
@@ -82,18 +82,18 @@ describe("a locked-in stop with no dates yet", () => {
 
 describe("the route section of a locked-in trip", () => {
   it("says when it starts instead of 'Flexible start'", () => {
-    render(<RouteSection trip={july} onStartChange={() => {}} />);
+    render(<RouteSection today={new Date()} trip={july} onStartChange={() => {}} />);
     expect(screen.getByText("From Jul 3, 2027")).toBeTruthy();
     expect(screen.queryByText(/Flexible start/)).toBeNull();
   });
 
   it("offers no start-month picker, which changed nothing on it", () => {
-    render(<RouteSection trip={july} onStartChange={() => {}} />);
+    render(<RouteSection today={new Date()} trip={july} onStartChange={() => {}} />);
     expect(screen.queryByText("Start month:")).toBeNull();
   });
 
   it("still offers the picker once it goes back to planning", () => {
-    render(<RouteSection trip={{ ...july, mode: "planning" }} onStartChange={() => {}} />);
+    render(<RouteSection today={new Date()} trip={{ ...july, mode: "planning" }} onStartChange={() => {}} />);
     expect(screen.getByText("Start month:")).toBeTruthy();
     expect(screen.getByText("Flexible start")).toBeTruthy();
   });
@@ -129,7 +129,7 @@ describe("the trip card of a locked-in trip", () => {
 
 describe("the map section of a locked-in trip", () => {
   it("lists a stop with no dates as 'Dates TBD', with no empty months or length", () => {
-    render(<MapSection trip={july} />);
+    render(<MapSection today={new Date()} trip={july} />);
     const bangkok = screen.getByText("2. Bangkok").closest("li")!;
     expect(bangkok.textContent).toContain("Dates TBD");
     expect(bangkok.textContent).not.toMatch(/\(0d\)|—\s*\(/);
@@ -144,10 +144,10 @@ describe("every view of a locked-in trip", () => {
   const segmentFor = (title: string) => document.querySelector<HTMLElement>(`[title="${title}"]`)!;
 
   it("keeps an undated stop visible in the route and map timelines", () => {
-    render(<RouteSection trip={july} />);
+    render(<RouteSection today={new Date()} trip={july} />);
     expect(Number(segmentFor("Bangkok · Dates not set").style.flexGrow)).toBeGreaterThan(0);
     cleanup();
-    render(<MapSection trip={july} />);
+    render(<MapSection today={new Date()} trip={july} />);
     expect(Number(segmentFor("Bangkok · Dates not set").style.flexGrow)).toBeGreaterThan(0);
   });
 
@@ -160,10 +160,10 @@ describe("every view of a locked-in trip", () => {
         { start: "2027-03-01", end: "2027-03-08" },
       ],
     };
-    render(<MapSection trip={outOfOrder} />);
+    render(<MapSection today={new Date()} trip={outOfOrder} />);
     expect(screen.getByText(/from Mar 1\b/)).toBeTruthy();
     cleanup();
-    render(<RouteSection trip={outOfOrder} />);
+    render(<RouteSection today={new Date()} trip={outOfOrder} />);
     expect(screen.getByText("From Mar 1, 2027")).toBeTruthy();
     cleanup();
     render(<TripCard trip={outOfOrder} active={false} />);

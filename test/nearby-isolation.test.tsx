@@ -82,12 +82,12 @@ describe("Nearby isolation across trips", () => {
       mockFetchFor(["vietnam-hoian", "thailand-bangkok"])
     );
 
-    const a = render(<NearbySection trip={trip("trip-a", "vietnam-hoian")} />);
+    const a = render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
     await screen.findByText(PLACES["vietnam-hoian"]);
 
     // Switch to a trip in a different country.
     a.unmount();
-    render(<NearbySection trip={trip("trip-b", "thailand-bangkok")} />);
+    render(<NearbySection today={new Date()} trip={trip("trip-b", "thailand-bangkok")} />);
 
     await screen.findByText(PLACES["thailand-bangkok"]);
     expect(screen.queryByText(PLACES["vietnam-hoian"])).toBeNull();
@@ -95,7 +95,7 @@ describe("Nearby isolation across trips", () => {
     // ...and back again: the first trip still has its own results.
     cleanup();
     vi.stubGlobal("fetch", mockFetchFor(["vietnam-hoian"]));
-    render(<NearbySection trip={trip("trip-a", "vietnam-hoian")} />);
+    render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
     await screen.findByText(PLACES["vietnam-hoian"]);
     expect(screen.queryByText(PLACES["thailand-bangkok"])).toBeNull();
   });
@@ -106,10 +106,10 @@ describe("Nearby isolation across trips", () => {
       mockFetchFor(["vietnam-hoian", "thailand-bangkok"])
     );
 
-    render(<NearbySection trip={trip("trip-a", "vietnam-hoian")} />);
+    render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
     await screen.findByText(PLACES["vietnam-hoian"]);
     cleanup();
-    render(<NearbySection trip={trip("trip-b", "thailand-bangkok")} />);
+    render(<NearbySection today={new Date()} trip={trip("trip-b", "thailand-bangkok")} />);
     await screen.findByText(PLACES["thailand-bangkok"]);
 
     const keys = Object.keys(localStorage).filter((k) =>
@@ -123,19 +123,19 @@ describe("Nearby isolation across trips", () => {
     const fetchSpy = mockFetchFor(["vietnam-hoian", "vietnam-hoian"]);
     vi.stubGlobal("fetch", fetchSpy);
 
-    render(<NearbySection trip={trip("trip-a", "vietnam-hoian")} />);
+    render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
     await screen.findByText(PLACES["vietnam-hoian"]);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     cleanup();
-    render(<NearbySection trip={trip("trip-a", "vietnam-hoian")} />);
+    render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
     await screen.findByText(PLACES["vietnam-hoian"]);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to the last saved results for that spot when offline", async () => {
     vi.stubGlobal("fetch", mockFetchFor(["vietnam-hoian"]));
-    render(<NearbySection trip={trip("trip-a", "vietnam-hoian")} />);
+    render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
     await screen.findByText(PLACES["vietnam-hoian"]);
 
     // Age the cache past the fresh window so the next mount tries the network.
@@ -155,7 +155,7 @@ describe("Nearby isolation across trips", () => {
         throw new TypeError("Failed to fetch");
       })
     );
-    render(<NearbySection trip={trip("trip-a", "vietnam-hoian")} />);
+    render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
 
     await screen.findByText(PLACES["vietnam-hoian"]);
     // Stale results shown as if current would be worse than none — the label

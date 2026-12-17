@@ -145,7 +145,7 @@ describe("the trip's bar on a phone", () => {
 
 describe("the home page's region filter", () => {
   it("wraps inside its box instead of widening the page", () => {
-    render(<ExploreGrid />);
+    render(<ExploreGrid serverMonth={1} />);
     const all = screen.getByRole("button", { name: "All" });
     const group = all.parentElement!;
     expect(group.className).toMatch(/\bflex-wrap\b/);
