@@ -61,10 +61,23 @@ interface StopSegment {
 
 const segmentHex = (s: StopSegment) => (s.season ? SEASON_HEX[s.season] : UNDATED_HEX);
 
-export function TripCard({ trip, active }: { trip: SavedTripLite; active: boolean }) {
+export function TripCard({
+  trip,
+  active,
+  today,
+}: {
+  trip: SavedTripLite;
+  active: boolean;
+  /**
+   * Today in the visitor's browser, from the page (see useToday). The trip's
+   * months and dates are worked out from it, not the clock, so every card
+   * moves on with the page at midnight.
+   */
+  today: Date;
+}) {
   // A trip with a flexible start has no fixed departure; colour by the current
   // month so the card still reflects "right now" seasonally.
-  const startMonth = resolveStartMonth(trip.start);
+  const startMonth = resolveStartMonth(trip.start, today);
 
   // Walk the stops month-by-month, recording each leg's season so the timeline
   // can be coloured and the header gradient can be derived from the first legs.
@@ -76,8 +89,8 @@ export function TripCard({ trip, active }: { trip: SavedTripLite; active: boolea
   // days, and the season of each stay's real months. Walking it from its start
   // month (unset → this month) labelled a 12-day July trip "Flexible ·
   // 1 month" and coloured it by December's weather.
-  const lockedLegs = isBooked(trip) ? tripSlimLegs(trip) : null;
-  const lockedRanges = lockedLegs ? tripDateRanges(trip, lockedLegs) : null;
+  const lockedLegs = isBooked(trip) ? tripSlimLegs(trip, today) : null;
+  const lockedRanges = lockedLegs ? tripDateRanges(trip, lockedLegs, today) : null;
   const lockedLegById = new Map(lockedLegs?.map((leg) => [leg.region.id, leg]));
 
   let cursor = startMonth;

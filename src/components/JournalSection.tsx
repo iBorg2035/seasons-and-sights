@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { DayStamp } from "@/lib/saved-trips";
+import { useFollowingDay } from "@/lib/use-following-day";
 import {
   groupByDay,
   removeEntry,
@@ -26,6 +27,7 @@ export function JournalSection({
   entries,
   expenses,
   defaultDay,
+  defaultIsToday = false,
   placeFor,
   onChanged,
 }: {
@@ -33,14 +35,29 @@ export function JournalSection({
   entries: JournalEntry[];
   expenses: Expense[];
   defaultDay: DayStamp;
+  /**
+   * Whether defaultDay is today. Only then does the form's day move on with
+   * it: at midnight during a trip, a new entry is for the new day, but the
+   * form never jumps anywhere else, such as back to the trip's first day at
+   * the midnight it ends.
+   */
+  defaultIsToday?: boolean;
   /** Which destination the trip was in on a day, or null if none/undated. */
   placeFor: (day: DayStamp) => { name: string } | null;
   /** Called with the changed row's id so the caller can mirror just that row. */
   onChanged: (id: string) => void;
 }) {
-  const [day, setDay] = useState<DayStamp>(defaultDay);
   const [text, setText] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Not while an entry is being edited or written: it keeps the day it was
+  // started on, and the form catches up after (see useFollowingDay).
+  const [day, setDay] = useFollowingDay(
+    defaultDay,
+    defaultIsToday && editingId === null && text === ""
+  );
+  // The day the form was on before an edit, to go back to after it rather
+  // than stay on the edited entry's day.
+  const newEntryDay = useRef(day);
   const [error, setError] = useState<string | null>(null);
 
   function submit() {
@@ -60,10 +77,12 @@ export function JournalSection({
     setError(null);
     setText("");
     setEditingId(null);
+    if (editingId) setDay(newEntryDay.current);
     onChanged(saved.id);
   }
 
   function startEdit(entry: JournalEntry) {
+    if (editingId === null) newEntryDay.current = day;
     setEditingId(entry.id);
     setDay(entry.day);
     setText(entry.text);
@@ -72,6 +91,7 @@ export function JournalSection({
 
   function cancelEdit() {
     setEditingId(null);
+    setDay(newEntryDay.current);
     setText("");
     setError(null);
   }

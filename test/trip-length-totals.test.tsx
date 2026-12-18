@@ -72,7 +72,7 @@ describe("a trip's length", () => {
   });
 
   it("on the trip card is a label, not a float", () => {
-    const { container } = render(<TripCard trip={weekThenMonths} active={false} />);
+    const { container } = render(<TripCard trip={weekThenMonths} active={false} today={new Date()} />);
     const text = container.textContent ?? "";
     expect(text).toContain("2 months, 1 week");
     expect(text).not.toMatch(/2\.2\d+/);

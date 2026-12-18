@@ -57,6 +57,7 @@ import { mirrorRecord } from "@/lib/supabase/trip-records";
 import { ReceiptScanButton } from "@/components/ReceiptScanButton";
 import type { ReceiptExtraction } from "@/lib/receipt";
 import { useReceiptQueue } from "@/lib/use-receipt-queue";
+import { useFollowingDay } from "@/lib/use-following-day";
 
 function fmtShortDay(day: DayStamp): string {
   const [y, m, d] = day.split("-").map(Number);
@@ -70,6 +71,7 @@ export function ExpenseSection({
   tripId,
   expenses,
   defaultDay,
+  defaultIsToday = false,
   onChanged,
   currencyForDay,
   placeFor,
@@ -77,6 +79,13 @@ export function ExpenseSection({
   tripId: string;
   expenses: Expense[];
   defaultDay: DayStamp;
+  /**
+   * Whether defaultDay is today. Only then does the form's day move on with
+   * it: at midnight during a trip, a new entry is for the new day, but the
+   * form never jumps anywhere else, such as back to the trip's first day at
+   * the midnight it ends.
+   */
+  defaultIsToday?: boolean;
   /** Called with the changed row's id so the caller can mirror just that row. */
   onChanged: (id: string) => void;
   /**
@@ -94,7 +103,6 @@ export function ExpenseSection({
   placeFor?: (day: DayStamp) => { name: string } | null;
 }) {
   const user = useOptionalAuth()?.user;
-  const [day, setDay] = useState<DayStamp>(defaultDay);
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState<CurrencyCode>("USD");
   const [rateInput, setRateInput] = useState("");
@@ -112,6 +120,17 @@ export function ExpenseSection({
   // what was stored.
   const [editing, setEditing] = useState<Expense | null>(null);
   const editingId = editing?.id ?? null;
+  // Whether a new expense is under way: any of its fields changed, a currency
+  // or rate as much as an amount, or a receipt scanned into it. Cleared when
+  // the form resets.
+  const [started, setStarted] = useState(false);
+  // Not while a row is being edited or an expense is under way: it keeps the
+  // day it was started on, and the form catches up after (see
+  // useFollowingDay).
+  const [day, setDay] = useFollowingDay(
+    defaultDay,
+    defaultIsToday && editing === null && !started
+  );
 
   // Look-alike groups this trip has already been told are genuinely separate.
   // Two coffees at the same price on one day is an ordinary Tuesday, and a
@@ -148,6 +167,9 @@ export function ExpenseSection({
   // edit loads that row's payer, and finishing it mustn't leave the next
   // coffee split because the last dinner was.
   const newEntryPayer = useRef("");
+  // Likewise the day the form was on, so an edit doesn't leave it on the
+  // edited row's day.
+  const newEntryDay = useRef(day);
   const travelerIds = useMemo(() => travelers.map((t) => t.id), [travelers]);
   const showSplit = travelers.length >= 2 || (editing != null && isSplit(editing));
   // Keep the new-expense form in step with the list. Not during an edit: the
@@ -224,18 +246,22 @@ export function ExpenseSection({
 
   // Receipts held on this device because there was no signal when they were
   // taken. Drains itself; this only reads the result.
-  const queue = useReceiptQueue(tripId, { hintCurrency: currencyForDay?.(day) });
+  const dayCurrency = currencyForDay?.(day);
+  const queue = useReceiptQueue(tripId, { hintCurrency: dayCurrency });
 
   // Follow the itinerary while the form is idle: pick a day, and the currency
   // is the one you were spending that day. Left alone once you're editing a
   // row or have started typing, so it never changes under you mid-entry.
   useEffect(() => {
     if (editing || amount !== "") return;
-    setCurrency(currencyForDay?.(day) ?? "USD");
+    setCurrency(dayCurrency ?? "USD");
     // amount is deliberately not a dependency: this reacts to the day, and
     // re-running it on every keystroke is exactly what "left alone" excludes.
+    // The day's currency, not currencyForDay: the journal works that out
+    // afresh at midnight, and re-running then would put back the itinerary's
+    // currency, and its rate, over ones chosen for an expense under way.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, currencyForDay, editing]);
+  }, [day, dayCurrency, editing]);
 
   // Set by startEdit when it switches the form to a row's currency: that
   // currency change must keep the rate the row was stored at, not swap in the
@@ -270,9 +296,12 @@ export function ExpenseSection({
   function resetForm() {
     // After an edit, back to the payer that was picked before it; after a new
     // expense, the same payer again — either way only someone still listed.
+    // After an edit the day goes back too.
     const wanted = editing ? newEntryPayer.current : paidBy;
     const payer = travelerIds.length >= 2 && travelerIds.includes(wanted) ? wanted : "";
     setEditing(null);
+    setStarted(false);
+    if (editing) setDay(newEntryDay.current);
     setPaidBy(payer);
     setSplitAmong(payer ? travelerIds : []);
     setDuplicateOf(null);
@@ -302,6 +331,7 @@ export function ExpenseSection({
     if (result.merchant && note.trim() === "") setNote(result.merchant);
     setPendingExtraction(null);
     setError(null);
+    setStarted(true);
   }
 
   function handleExtracted(result: ReceiptExtraction) {
@@ -422,7 +452,10 @@ export function ExpenseSection({
   }
 
   function startEdit(expense: Expense) {
-    if (!editing) newEntryPayer.current = paidBy;
+    if (!editing) {
+      newEntryPayer.current = paidBy;
+      newEntryDay.current = day;
+    }
     setEditing(expense);
     // An edit must say exactly what the row says — including "not split" —
     // or saving a fixed note would quietly change who owes whom.
@@ -617,7 +650,10 @@ export function ExpenseSection({
         </div>
       )}
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div
+        className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+        onChangeCapture={() => setStarted(true)}
+      >
         <div className="flex flex-wrap items-end gap-3">
           <div>
             <label className="block text-xs font-medium text-slate-500" htmlFor="expense-day">

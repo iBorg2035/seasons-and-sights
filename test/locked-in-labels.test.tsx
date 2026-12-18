@@ -106,23 +106,23 @@ describe("the trip card of a locked-in trip", () => {
       .backgroundColor;
 
   it("shows its dates and real length, then the plan's again when unlocked", () => {
-    render(<TripCard trip={july} active={false} />);
+    render(<TripCard trip={july} active={false} today={new Date()} />);
     expect(meta()).toContain("From Jul 3, 2027 · 12 days");
     expect(meta()).not.toContain("Flexible");
     cleanup();
 
     // Back to planning: described as the plan it then is.
-    render(<TripCard trip={{ ...july, mode: "planning" }} active={false} />);
+    render(<TripCard trip={{ ...july, mode: "planning" }} active={false} today={new Date()} />);
     expect(meta()).toContain("Flexible · 2 months");
     cleanup();
 
-    render(<TripCard trip={july} active={false} />);
+    render(<TripCard trip={july} active={false} today={new Date()} />);
     expect(meta()).toContain("From Jul 3, 2027 · 12 days");
   });
 
   it("is coloured by the season of the dates booked, not this month's", () => {
     // Cusco is dry in July and wet in December, when this test "runs".
-    const { container } = render(<TripCard trip={july} active={false} />);
+    const { container } = render(<TripCard trip={july} active={false} today={new Date()} />);
     expect(firstSegmentColour(container)).toBe("rgb(245, 158, 11)"); // dry amber
   });
 });
@@ -166,7 +166,7 @@ describe("every view of a locked-in trip", () => {
     render(<RouteSection today={new Date()} trip={outOfOrder} />);
     expect(screen.getByText("From Mar 1, 2027")).toBeTruthy();
     cleanup();
-    render(<TripCard trip={outOfOrder} active={false} />);
+    render(<TripCard trip={outOfOrder} active={false} today={new Date()} />);
     expect(screen.getByText(/From Mar 1, 2027/)).toBeTruthy();
   });
 
@@ -180,7 +180,7 @@ describe("every view of a locked-in trip", () => {
       ],
       bookedDates: [{ start: "2027-07-03", end: "2027-07-15" }, null, null],
     };
-    const { container } = render(<TripCard trip={withRetired} active={false} />);
+    const { container } = render(<TripCard trip={withRetired} active={false} today={new Date()} />);
     expect(screen.getByText("3 stops")).toBeTruthy();
     const segments = [...container.querySelectorAll<HTMLElement>("span")].filter((s) => s.style.flexGrow);
     expect(segments).toHaveLength(3);
