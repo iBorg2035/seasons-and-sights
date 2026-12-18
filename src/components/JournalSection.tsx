@@ -55,9 +55,10 @@ export function JournalSection({
     defaultDay,
     defaultIsToday && editingId === null && text === ""
   );
-  // The day the form was on before an edit, to go back to after it rather
-  // than stay on the edited entry's day.
-  const newEntryDay = useRef(day);
+  // The form as it was before an edit, put back after it: the day it was on
+  // rather than the edited entry's, and any entry half written, which Edit
+  // used to wipe.
+  const newEntry = useRef({ day, text });
   const [error, setError] = useState<string | null>(null);
 
   function submit() {
@@ -75,14 +76,14 @@ export function JournalSection({
       return;
     }
     setError(null);
-    setText("");
     setEditingId(null);
-    if (editingId) setDay(newEntryDay.current);
+    setText(editingId ? newEntry.current.text : "");
+    if (editingId) setDay(newEntry.current.day);
     onChanged(saved.id);
   }
 
   function startEdit(entry: JournalEntry) {
-    if (editingId === null) newEntryDay.current = day;
+    if (editingId === null) newEntry.current = { day, text };
     setEditingId(entry.id);
     setDay(entry.day);
     setText(entry.text);
@@ -91,8 +92,8 @@ export function JournalSection({
 
   function cancelEdit() {
     setEditingId(null);
-    setDay(newEntryDay.current);
-    setText("");
+    setDay(newEntry.current.day);
+    setText(newEntry.current.text);
     setError(null);
   }
 

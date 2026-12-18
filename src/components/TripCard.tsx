@@ -16,6 +16,7 @@ import {
 } from "@/lib/season";
 import { isFlexibleStart, resolveStartMonth, tripDateRanges } from "@/lib/trip-plan";
 import { tripSlimLegs } from "@/lib/trip-plan-slim";
+import { useNow } from "@/lib/use-today";
 
 /**
  * Season → brand hex used for the card's gradient header and the proportional
@@ -37,9 +38,9 @@ function fmtDate(d: Date): string {
 }
 
 /** Coarse relative-time label with no date library. */
-function relativeTime(ts?: number): string {
+function relativeTime(ts: number | undefined, now: number): string {
   if (!ts) return "earlier";
-  const sec = Math.floor((Date.now() - ts) / 1000);
+  const sec = Math.floor((now - ts) / 1000);
   if (sec < 60) return "just now";
   const min = Math.floor(sec / 60);
   if (min < 60) return `${min}m ago`;
@@ -50,6 +51,20 @@ function relativeTime(ts?: number): string {
   const wk = Math.floor(day / 7);
   if (wk < 5) return `${wk}w ago`;
   return "older";
+}
+
+/**
+ * "Last edited 5m ago", kept current while the page stays open: it read the
+ * clock only when the card was drawn, so it stayed "just now" until something
+ * else redrew it.
+ */
+function LastEdited({ at }: { at?: number }) {
+  const now = useNow();
+  return (
+    <span className="text-xs text-slate-400">
+      Last edited {now !== null && relativeTime(at, now)}
+    </span>
+  );
 }
 
 interface StopSegment {
@@ -190,9 +205,7 @@ export function TripCard({
         </div>
 
         <div className="flex items-center justify-between">
-          <span className="text-xs text-slate-400">
-            Last edited {relativeTime(trip.updatedAt)}
-          </span>
+          <LastEdited at={trip.updatedAt} />
           {active && (
             <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
               Active
