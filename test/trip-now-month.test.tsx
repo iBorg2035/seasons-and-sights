@@ -272,6 +272,27 @@ describe("the trips list left open into a new month", () => {
     expect(stripColours("Someday")).toEqual([rgb(SEASON_HEX.wet)]);
   });
 
+  // Bug: a card's "Last edited" read the clock only when the card was drawn,
+  // so a page left open kept saying "just now". Edited half a minute past
+  // twelve: review finding, the first fix counted from the start of the
+  // minute, so the label could run up to two minutes behind.
+  it("keeps each card's \"Last edited\" current", async () => {
+    vi.setSystemTime(new Date(2026, 9, 31, 12, 0, 30));
+    createTrip("Someday", { stops: [["peru-cusco", 1]] });
+    render(<TripsPage />);
+    const edited = () => screen.getByText(/^Last edited/).textContent;
+    expect(edited()).toBe("Last edited just now");
+
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(edited()).toBe("Last edited 1m ago");
+    await act(async () => {
+      vi.advanceTimersByTime(59 * 60_000);
+    });
+    expect(edited()).toBe("Last edited 1h ago");
+  });
+
   it("colours each card by its page's today, not the clock", () => {
     const trip = createTrip("Someday", { stops: [["peru-cusco", 1]] })!;
     render(<TripCard trip={trip} active={false} today={new Date(2027, 6, 15)} />);
@@ -428,6 +449,28 @@ describe("a trip's journal left open into a new day", () => {
       expect(dayFields()).toEqual({ journal: "2026-11-01", expense: "2026-11-01" });
     }
   );
+
+  // What was half written when Edit was clicked comes back when the edit ends,
+  // on the day it was started, even with midnight passed meanwhile.
+  it("puts back an entry and expense half written before an edit, on their day", async () => {
+    const trip = underWay();
+    saveEntry(trip.id, { day: "2026-10-25", text: "Market day" });
+    saveExpense(trip.id, { day: "2026-10-25", amountCents: 1200, category: "food" });
+    await openJournal(trip);
+    const entry = () => screen.getByRole("textbox", { name: "Journal entry" }) as HTMLTextAreaElement;
+    const amount = () => document.getElementById("expense-amount") as HTMLInputElement;
+    fireEvent.change(entry(), { target: { value: "Rain all morning" } });
+    fireEvent.change(amount(), { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Edit .*expense/ }));
+
+    await passMidnight();
+    // The journal's Cancel comes first.
+    fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(dayFields()).toEqual({ journal: "2026-10-31", expense: "2026-10-31" });
+    expect([entry().value, amount().value]).toEqual(["Rain all morning", "30"]);
+  });
 
   // Review finding: once a trip has ended, its default falls back to its first
   // day, so at the midnight it ended the forms jumped weeks back.

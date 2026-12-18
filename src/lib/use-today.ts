@@ -3,7 +3,8 @@ import { formatDay, monthOf, parseDay } from "@/lib/season";
 
 // Tells React to re-read the date, so every component showing "today" or "now"
 // moves on even with no other reason to re-render. React only re-renders a
-// component if what it reads (the day, or for useNowMonth the month) changed.
+// component if what it reads (the day, for useNowMonth the month, for useNow
+// the minute) changed.
 //
 // It's told:
 // - at midnight (a second past, so it's surely the new day), and at least once
@@ -61,6 +62,8 @@ function subscribe(onChange: () => void): () => void {
 const browserDay = () => formatDay(new Date());
 const serverDay = () => null;
 const browserMonth = () => monthOf(new Date());
+const browserMinute = () => Math.floor(Date.now() / 60_000);
+const serverMinute = () => null;
 
 /**
  * Today in the visitor's own time zone, or null while the page is rendered on
@@ -93,4 +96,18 @@ export function useToday(): Date | null {
  */
 export function useNowMonth(serverMonth: number): number {
   return useSyncExternalStore(subscribe, browserMonth, () => serverMonth);
+}
+
+/**
+ * The time now (Date.now()), or null while the page is rendered on the server
+ * and while the browser hydrates it. The component is redrawn at least once a
+ * minute (see above), so a label like "edited 5m ago" moves on by itself, at
+ * most a minute late: Date.now() alone moves on only when something else
+ * redraws the component.
+ */
+export function useNow(): number | null {
+  // The minute only says when to redraw. The time itself is read fresh, not
+  // rounded down to the minute, which could put a label a minute behind.
+  const minute = useSyncExternalStore(subscribe, browserMinute, serverMinute);
+  return minute === null ? null : Date.now();
 }

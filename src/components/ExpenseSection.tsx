@@ -59,6 +59,31 @@ import type { ReceiptExtraction } from "@/lib/receipt";
 import { useReceiptQueue } from "@/lib/use-receipt-queue";
 import { useFollowingDay } from "@/lib/use-following-day";
 
+/** The new-expense form, put aside while a row is edited. */
+interface NewEntryForm {
+  day: DayStamp;
+  paidBy: string;
+  splitAmong: string[];
+  category: ExpenseCategory;
+  amount: string;
+  note: string;
+  currency: CurrencyCode;
+  rateInput: string;
+  /** Whether the rate was typed, rather than the trip's own filled in. */
+  rateTyped: boolean;
+  /** Whether the currency was picked, rather than the day's taken. */
+  currencyChosen: boolean;
+  /** Whether an expense was under way (see `started`). */
+  started: boolean;
+  /** A scan waiting on "use this?" for it. */
+  pendingExtraction: ReceiptExtraction | null;
+}
+
+/** A trip's rate for a currency as the rate field shows it: "" if it has none. */
+function tripRateText(tripId: string, currency: CurrencyCode): string {
+  return String(rateFor(tripId, currency)?.unitsPerUsd ?? "");
+}
+
 function fmtShortDay(day: DayStamp): string {
   const [y, m, d] = day.split("-").map(Number);
   return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString("en-US", {
@@ -163,13 +188,12 @@ export function ExpenseSection({
   // person often pays again); who shared it goes back to everyone.
   const [paidBy, setPaidBy] = useState("");
   const [splitAmong, setSplitAmong] = useState<string[]>([]);
-  // The payer picked for new expenses, put aside while a row is edited — the
-  // edit loads that row's payer, and finishing it mustn't leave the next
-  // coffee split because the last dinner was.
-  const newEntryPayer = useRef("");
-  // Likewise the day the form was on, so an edit doesn't leave it on the
-  // edited row's day.
-  const newEntryDay = useRef(day);
+  // The new-expense form as it was when a row's Edit was clicked, put aside
+  // while the edit loads that row into the same fields, and put back after.
+  // Finishing an edit mustn't leave the next coffee split because the last
+  // dinner was, or the form on the edited row's day, and mustn't lose an
+  // expense half entered: Edit used to wipe it.
+  const newEntry = useRef<NewEntryForm | null>(null);
   const travelerIds = useMemo(() => travelers.map((t) => t.id), [travelers]);
   const showSplit = travelers.length >= 2 || (editing != null && isSplit(editing));
   // Keep the new-expense form in step with the list. Not during an edit: the
@@ -208,6 +232,7 @@ export function ExpenseSection({
     if (id && splitAmong.length === 0) setSplitAmong(travelerIds);
   }
   function toggleSharer(id: string) {
+    setStarted(true);
     setSplitAmong((prev) => {
       if (prev.includes(id)) return prev.filter((x) => x !== id);
       return [...travelerIds, ...extraIds].filter((x) => x === id || prev.includes(x));
@@ -249,11 +274,21 @@ export function ExpenseSection({
   const dayCurrency = currencyForDay?.(day);
   const queue = useReceiptQueue(tripId, { hintCurrency: dayCurrency });
 
+  // Whether the currency was picked, by hand or from a receipt, rather than
+  // the day's taken; and whether the rate in the field was typed, rather than
+  // the trip's filled in. An expense put back after an edit keeps a typed
+  // rate, and otherwise takes the trip's current one, which may have changed
+  // meanwhile.
+  const currencyChosen = useRef(false);
+  const rateTyped = useRef(false);
+
   // Follow the itinerary while the form is idle: pick a day, and the currency
   // is the one you were spending that day. Left alone once you're editing a
-  // row or have started typing, so it never changes under you mid-entry.
+  // row or have started on the money (an amount, a currency or a rate of
+  // your own), so it never changes under you mid-entry: not on a day picked
+  // after them, nor when an expense put back after an edit takes its day back.
   useEffect(() => {
-    if (editing || amount !== "") return;
+    if (editing || amount !== "" || currencyChosen.current || rateTyped.current) return;
     setCurrency(dayCurrency ?? "USD");
     // amount is deliberately not a dependency: this reacts to the day, and
     // re-running it on every keystroke is exactly what "left alone" excludes.
@@ -263,20 +298,22 @@ export function ExpenseSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, dayCurrency, editing]);
 
-  // Set by startEdit when it switches the form to a row's currency: that
-  // currency change must keep the rate the row was stored at, not swap in the
-  // trip's current one — otherwise a note-only edit on a row logged before the
-  // trip's rate was corrected would silently re-convert it.
-  const keepRowRate = useRef(false);
+  // Set when the form switches currency along with a rate of its own. By
+  // startEdit, switching to a row's currency: that must keep the rate the row
+  // was stored at, not swap in the trip's current one — otherwise a note-only
+  // edit on a row logged before the trip's rate was corrected would silently
+  // re-convert it. And by resetForm, switching back when an edit ends.
+  const keepRate = useRef(false);
 
   // Show the rate this trip would use, so it can be corrected before it's used.
   useEffect(() => {
-    if (keepRowRate.current) {
-      keepRowRate.current = false;
+    if (keepRate.current) {
+      keepRate.current = false;
       return;
     }
+    rateTyped.current = false;
     if (currency === "USD") return;
-    setRateInput(String(rateFor(tripId, currency)?.unitsPerUsd ?? ""));
+    setRateInput(tripRateText(tripId, currency));
   }, [tripId, currency]);
 
   const rateSource = currency === "USD" ? undefined : rateFor(tripId, currency)?.source;
@@ -294,20 +331,47 @@ export function ExpenseSection({
   })();
 
   function resetForm() {
-    // After an edit, back to the payer that was picked before it; after a new
-    // expense, the same payer again — either way only someone still listed.
-    // After an edit the day goes back too.
-    const wanted = editing ? newEntryPayer.current : paidBy;
+    // After an edit, the form as it was before it; after a new expense, the
+    // same payer again, shared by everyone. Either way the payer only if
+    // still listed, and who shared it only people still listed.
+    const before = editing ? newEntry.current : null;
+    const wanted = before ? before.paidBy : paidBy;
     const payer = travelerIds.length >= 2 && travelerIds.includes(wanted) ? wanted : "";
+    let sharers = travelerIds;
+    if (before?.started) {
+      const kept = before.splitAmong.filter((id) => travelerIds.includes(id));
+      // Everyone again only if all it named have left, not if it named nobody.
+      if (kept.length > 0 || before.splitAmong.length === 0) sharers = kept;
+    }
     setEditing(null);
-    setStarted(false);
-    if (editing) setDay(newEntryDay.current);
+    setStarted(before?.started ?? false);
     setPaidBy(payer);
-    setSplitAmong(payer ? travelerIds : []);
+    setSplitAmong(payer ? sharers : []);
     setDuplicateOf(null);
-    setAmount("");
-    setNote("");
+    setAmount(before?.amount ?? "");
+    setNote(before?.note ?? "");
     setError(null);
+    if (before) {
+      setDay(before.day);
+      setCategory(before.category);
+      // The currency an expense under way had; else the day's, as for any
+      // empty form. And never the edited row's rate, which can be one the
+      // trip has since corrected: the next expense saved at it would make it
+      // the trip's rate again.
+      const code = before.started ? before.currency : currencyForDay?.(before.day) ?? "USD";
+      if (code !== currency) keepRate.current = true;
+      setCurrency(code);
+      setRateInput(
+        before.started && before.rateTyped ? before.rateInput : tripRateText(tripId, code)
+      );
+      // Unless a scan made during the edit is still waiting: it's the newer,
+      // and as when two scans come in, the newer one stays.
+      if (before.pendingExtraction && !pendingExtraction) {
+        setPendingExtraction(before.pendingExtraction);
+      }
+    }
+    rateTyped.current = before?.started === true && before.rateTyped;
+    currencyChosen.current = before?.started === true && before.currencyChosen;
   }
 
   /**
@@ -323,6 +387,7 @@ export function ExpenseSection({
   function applyExtraction(result: ReceiptExtraction) {
     const resolved = result.currency ?? currencyForDay?.(result.day ?? day) ?? "USD";
     setCurrency(resolved);
+    if (result.currency) currencyChosen.current = true;
     if (result.amount) setAmount(result.amount);
     if (result.day) setDay(result.day);
     if (result.category) setCategory(result.category);
@@ -453,9 +518,26 @@ export function ExpenseSection({
 
   function startEdit(expense: Expense) {
     if (!editing) {
-      newEntryPayer.current = paidBy;
-      newEntryDay.current = day;
+      newEntry.current = {
+        day,
+        paidBy,
+        splitAmong,
+        category,
+        amount,
+        note,
+        currency,
+        rateInput,
+        rateTyped: rateTyped.current,
+        currencyChosen: currencyChosen.current,
+        started,
+        pendingExtraction,
+      };
+      // Used now, it would go into the row being edited.
+      setPendingExtraction(null);
     }
+    // A warning that the new expense looks like one already logged is about
+    // the new expense too: it comes up again when that's added.
+    setDuplicateOf(null);
     setEditing(expense);
     // An edit must say exactly what the row says — including "not split" —
     // or saving a fixed note would quietly change who owes whom.
@@ -469,7 +551,7 @@ export function ExpenseSection({
       const { amountMinor, currency: code, unitsPerUsd } = expense.foreign;
       // Only when the currency actually changes — otherwise the rate effect
       // doesn't run, and a leftover flag would swallow the next manual change.
-      if (code !== currency) keepRowRate.current = true;
+      if (code !== currency) keepRate.current = true;
       setCurrency(code);
       setAmount(
         (amountMinor / 10 ** CURRENCIES[code].digits).toFixed(
@@ -606,6 +688,11 @@ export function ExpenseSection({
                     setError("Use or dismiss the scan above before reviewing another.");
                     return;
                   }
+                  // Likewise one put aside with the new expense during an edit.
+                  if (editing && newEntry.current?.pendingExtraction) {
+                    setError("Finish this edit first: a scan is waiting for the new expense.");
+                    return;
+                  }
                   if (row.result) handleExtracted(row.result);
                   void queue.discard(row.id);
                 }}
@@ -687,7 +774,10 @@ export function ExpenseSection({
               <select
                 aria-label="Currency"
                 value={currency}
-                onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                onChange={(e) => {
+                  setCurrency(e.target.value as CurrencyCode);
+                  currencyChosen.current = true;
+                }}
                 className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
               >
                 {CURRENCY_CODES.map((c) => (
@@ -801,7 +891,10 @@ export function ExpenseSection({
               type="text"
               inputMode="decimal"
               value={rateInput}
-              onChange={(e) => setRateInput(e.target.value)}
+              onChange={(e) => {
+                setRateInput(e.target.value);
+                rateTyped.current = true;
+              }}
               className="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800 outline-none focus:border-teal-500"
             />
             <span className="text-xs text-slate-500">
