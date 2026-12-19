@@ -84,6 +84,43 @@ function tripRateText(tripId: string, currency: CurrencyCode): string {
   return String(rateFor(tripId, currency)?.unitsPerUsd ?? "");
 }
 
+/**
+ * The form's fields as Edit fills them in from a row. Exactly what it says,
+ * "not split" included, or saving a fixed note would quietly change who owes
+ * whom. The rate only for a foreign row: a dollar one has none to show.
+ */
+function formForRow(
+  expense: Expense
+): Pick<NewEntryForm, "day" | "category" | "note" | "paidBy" | "splitAmong" | "currency" | "amount"> & {
+  rateInput: string | null;
+} {
+  const fields = {
+    day: expense.day,
+    category: expense.category,
+    note: expense.note ?? "",
+    paidBy: isSplit(expense) ? expense.paidBy : "",
+    splitAmong: isSplit(expense) ? expense.splitAmong : [],
+  };
+  if (expense.foreign) {
+    const { amountMinor, currency, unitsPerUsd } = expense.foreign;
+    const { digits } = CURRENCIES[currency];
+    return {
+      ...fields,
+      currency,
+      amount: (amountMinor / 10 ** digits).toFixed(digits),
+      rateInput: String(unitsPerUsd),
+    };
+  }
+  return {
+    ...fields,
+    currency: "USD",
+    // Plain digits, not formatCents' "$12.50": this goes back into the field
+    // the user types into.
+    amount: (expense.amountCents / 100).toFixed(2),
+    rateInput: null,
+  };
+}
+
 function fmtShortDay(day: DayStamp): string {
   const [y, m, d] = day.split("-").map(Number);
   return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString("en-US", {
@@ -516,7 +553,34 @@ export function ExpenseSection({
     };
   }
 
+  /** Whether the row being edited has been changed in the form since Edit. */
+  function editChanged(row: Expense): boolean {
+    const was = formForRow(row);
+    return (
+      day !== was.day ||
+      category !== was.category ||
+      note !== was.note ||
+      amount !== was.amount ||
+      currency !== was.currency ||
+      (was.rateInput !== null && rateInput !== was.rateInput) ||
+      paidBy !== was.paidBy ||
+      splitAmong.length !== was.splitAmong.length ||
+      splitAmong.some((id) => !was.splitAmong.includes(id))
+    );
+  }
+
   function startEdit(expense: Expense) {
+    // Open already: loading it again would throw away what's been changed.
+    if (expense.id === editingId) return;
+    // Switching from another row's edit drops its changes, so only if you
+    // say so. Unchanged, it just switches.
+    if (
+      editing &&
+      editChanged(editing) &&
+      !window.confirm(`Discard your unsaved changes to the ${describeAmount(editing)} expense?`)
+    ) {
+      return;
+    }
     if (!editing) {
       newEntry.current = {
         day,
@@ -539,32 +603,21 @@ export function ExpenseSection({
     // the new expense too: it comes up again when that's added.
     setDuplicateOf(null);
     setEditing(expense);
-    // An edit must say exactly what the row says — including "not split" —
-    // or saving a fixed note would quietly change who owes whom.
-    setPaidBy(isSplit(expense) ? expense.paidBy : "");
-    setSplitAmong(isSplit(expense) ? expense.splitAmong : []);
-    setDay(expense.day);
-    setCategory(expense.category);
-    setNote(expense.note ?? "");
+    const row = formForRow(expense);
+    setPaidBy(row.paidBy);
+    setSplitAmong(row.splitAmong);
+    setDay(row.day);
+    setCategory(row.category);
+    setNote(row.note);
     setError(null);
-    if (expense.foreign) {
-      const { amountMinor, currency: code, unitsPerUsd } = expense.foreign;
+    setAmount(row.amount);
+    if (row.rateInput !== null) {
       // Only when the currency actually changes — otherwise the rate effect
       // doesn't run, and a leftover flag would swallow the next manual change.
-      if (code !== currency) keepRate.current = true;
-      setCurrency(code);
-      setAmount(
-        (amountMinor / 10 ** CURRENCIES[code].digits).toFixed(
-          CURRENCIES[code].digits
-        )
-      );
-      setRateInput(String(unitsPerUsd));
-      return;
+      if (row.currency !== currency) keepRate.current = true;
+      setRateInput(row.rateInput);
     }
-    setCurrency("USD");
-    // Plain digits, not formatCents' "$12.50" — this goes back into the field
-    // the user types into.
-    setAmount((expense.amountCents / 100).toFixed(2));
+    setCurrency(row.currency);
   }
 
   function handleRemove(expense: Expense) {

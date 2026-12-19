@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { ExpenseSection } from "@/components/ExpenseSection";
 import { JournalSection } from "@/components/JournalSection";
@@ -14,6 +14,9 @@ import { addTraveler, listTravelers } from "@/lib/travelers";
 // Bug: Edit loads an entry or expense into the same form a new one is written
 // in, and threw away whatever was half written there. Now that is put aside
 // while the edit lasts, and put back when it ends, however it ends.
+//
+// Bug: Edit on another entry or expense, while one was being edited, threw
+// away the changes made to it. Now it asks first, if there are any.
 
 // The receipt scanner and its IndexedDB queue are covered elsewhere: here a
 // scan just hands over a result, which a test can change, and a test can
@@ -124,6 +127,76 @@ describe("editing a journal entry", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(form()).toEqual({ day: "2027-03-12", text: "Rain all morning" });
     expect(listEntries("t1")).toEqual([]);
+  });
+
+  describe("then another", () => {
+    const two = () => {
+      saveEntry("t1", { day: "2027-03-10", text: "Market day" });
+      saveEntry("t1", { day: "2027-03-11", text: "Beach" });
+      render(<Journal />);
+    };
+    /** Edit on the entry that says `text`, as saved. */
+    const edit = (text: string) =>
+      fireEvent.click(
+        within(screen.getByText(text, { selector: "p" }).closest("li")!).getByRole("button", {
+          name: "Edit",
+        })
+      );
+
+    it("asks before dropping the changes made to the first, and keeps them if told no", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      two();
+      type(entry(), "Rain all morning");
+      edit("Market day");
+      type(entry(), "Market day, then a parade");
+
+      edit("Beach");
+      expect(confirm).toHaveBeenCalledWith(
+        "Discard your unsaved changes to the entry you're editing?"
+      );
+      expect(form()).toEqual({ day: "2027-03-10", text: "Market day, then a parade" });
+
+      confirm.mockReturnValue(true);
+      edit("Beach");
+      expect(form()).toEqual({ day: "2027-03-11", text: "Beach" });
+      // Behind both edits, still the entry being written before them.
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(form()).toEqual({ day: "2027-03-12", text: "Rain all morning" });
+      expect(listEntries("t1").map((saved) => saved.text).sort()).toEqual(["Beach", "Market day"]);
+    });
+
+    it("counts a changed day as a change", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      two();
+      edit("Market day");
+      type(field("entry-day"), "2027-03-09");
+      edit("Beach");
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(form()).toEqual({ day: "2027-03-09", text: "Market day" });
+    });
+
+    it("switches without asking when nothing was changed, or a change was undone", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      two();
+      edit("Market day");
+      edit("Beach");
+      expect(form()).toEqual({ day: "2027-03-11", text: "Beach" });
+      type(entry(), "Beach, then rain");
+      type(entry(), "Beach");
+      edit("Market day");
+      expect(form()).toEqual({ day: "2027-03-10", text: "Market day" });
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("keeps the changes when Edit is clicked again on the same entry", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      two();
+      edit("Market day");
+      type(entry(), "Market day, then a parade");
+      edit("Market day");
+      expect(form()).toEqual({ day: "2027-03-10", text: "Market day, then a parade" });
+      expect(confirm).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -416,7 +489,10 @@ describe("editing an expense", () => {
     type(currency(), "GBP");
     type(field("expense-amount"), "8");
     expect(form().rate).toBe("0.79");
-    setRate("t1", "GBP", 0.8); // from another device: the field stays as it is
+    // From another device: the field stays as it is.
+    act(() => {
+      setRate("t1", "GBP", 0.8);
+    });
 
     editLunch();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -431,10 +507,130 @@ describe("editing an expense", () => {
     type(field("expense-rate"), "0.93");
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     type(field("expense-amount"), "8");
-    setRate("t1", "EUR", 0.94); // from another device
+    act(() => {
+      setRate("t1", "EUR", 0.94); // from another device
+    });
 
     editLunch();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(form()).toMatchObject({ amount: "8", rate: "0.94" });
+  });
+
+  describe("then another", () => {
+    /** $3 of tea, the day after the coffee. */
+    const tea = () =>
+      saveExpense("t1", { day: "2027-03-11", amountCents: 300, category: "food", note: "Tea" });
+    const editTea = () => fireEvent.click(screen.getByRole("button", { name: /^Edit \$3\.00/ }));
+    /** Lunch in euros that Ana paid and shares with Ben (listed in that
+     *  order), on a trip with Cy too. */
+    function splitLunch() {
+      for (const name of ["Ana", "Ben", "Cy"]) addTraveler("t1", name);
+      const [ana, ben] = listTravelers("t1");
+      saveExpense("t1", {
+        day: "2027-03-10",
+        amountCents: 1053,
+        category: "food",
+        note: "Lunch",
+        foreign: { amountMinor: 1000, currency: "EUR", unitsPerUsd: 0.95 },
+        paidBy: ana.id,
+        splitAmong: [ben.id, ana.id],
+      });
+    }
+    const editSplitLunch = () =>
+      fireEvent.click(screen.getByRole("button", { name: /^Edit .*\(\$10\.53\) expense/ }));
+
+    it("asks before dropping the changes made to the first, and keeps them if told no", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      coffee();
+      tea();
+      render(<Expenses />);
+      type(field("expense-amount"), "40");
+      editCoffee();
+      type(field("expense-note"), "Coffee and cake");
+
+      editTea();
+      expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes to the $5.00 expense?");
+      expect(form()).toMatchObject({ amount: "5.00", note: "Coffee and cake" });
+
+      confirm.mockReturnValue(true);
+      editTea();
+      expect(form()).toMatchObject({ day: "2027-03-11", amount: "3.00", note: "Tea" });
+      // Behind both edits, still the expense being entered before them.
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(form()).toMatchObject({ amount: "40", note: "" });
+      expect(listExpenses("t1").map((saved) => saved.note).sort()).toEqual(["Coffee", "Tea"]);
+    });
+
+    it.each([
+      ["day", () => type(field("expense-day"), "2027-03-09")],
+      ["amount", () => type(field("expense-amount"), "12")],
+      ["currency", () => type(currency(), "GBP")],
+      ["rate", () => type(field("expense-rate"), "0.9")],
+      ["category", () => type(field("expense-category"), "transport")],
+      ["note", () => type(field("expense-note"), "Lunch and wine")],
+      ["payer", () => type(screen.getByLabelText("Paid by"), "")],
+      ["sharers, one fewer", () => fireEvent.click(screen.getByRole("button", { name: "Ben", pressed: true }))],
+      [
+        "sharers, one swapped",
+        () => {
+          fireEvent.click(screen.getByRole("button", { name: "Ben", pressed: true }));
+          fireEvent.click(screen.getByRole("button", { name: "Cy", pressed: false }));
+        },
+      ],
+    ])("counts a changed %s as a change", (_, change) => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      splitLunch();
+      tea();
+      render(<Expenses />);
+      editSplitLunch();
+      change();
+      editTea();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(field("expense-note").value).not.toBe("Tea");
+    });
+
+    // A dollar row has no rate to compare, so its currency is all that shows it.
+    it("counts a dollar row put into another currency as a change", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      coffee();
+      tea();
+      render(<Expenses />);
+      editCoffee();
+      type(currency(), "EUR");
+      editTea();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(form()).toMatchObject({ amount: "5.00", currency: "EUR", note: "Coffee" });
+    });
+
+    it("switches without asking when nothing was changed, or a change was undone", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      splitLunch();
+      tea();
+      render(<Expenses />);
+      editSplitLunch();
+      editTea();
+      expect(form()).toMatchObject({ amount: "3.00", note: "Tea" });
+      type(field("expense-note"), "Green tea");
+      type(field("expense-note"), "Tea");
+      editSplitLunch();
+      expect(form()).toMatchObject({ amount: "10.00", currency: "EUR", rate: "0.95", note: "Lunch" });
+      // Taken off and put back on: listed in another order, but the same people.
+      fireEvent.click(screen.getByRole("button", { name: "Ana", pressed: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Ana", pressed: false }));
+      editTea();
+      expect(form()).toMatchObject({ amount: "3.00", note: "Tea" });
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("keeps the changes when Edit is clicked again on the same row", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      coffee();
+      render(<Expenses />);
+      editCoffee();
+      type(field("expense-amount"), "6");
+      editCoffee();
+      expect(form()).toMatchObject({ amount: "6", note: "Coffee" });
+      expect(confirm).not.toHaveBeenCalled();
+    });
   });
 });

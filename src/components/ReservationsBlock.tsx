@@ -25,6 +25,36 @@ function fmtDay(day?: string): string {
   });
 }
 
+/** The fields Edit loads a reservation into. */
+interface ReservationFields {
+  kind: ReservationKind;
+  provider: string;
+  reference: string;
+  start: string;
+  end: string;
+  amount: string;
+}
+
+function fieldsFor(r: Reservation): ReservationFields {
+  return {
+    kind: r.kind,
+    provider: r.provider ?? "",
+    reference: r.reference ?? "",
+    start: r.start ?? "",
+    end: r.end ?? "",
+    amount: r.amountCents != null ? (r.amountCents / 100).toFixed(2) : "",
+  };
+}
+
+/** A new reservation's form, put aside while an existing one is edited in it. */
+interface NewReservationForm extends ReservationFields {
+  open: boolean;
+  pasteOpen: boolean;
+  pasteText: string;
+  importMsg: string | null;
+  priceNote: string | null;
+}
+
 /**
  * What you booked for this stop. Typed in, or filled from a pasted
  * confirmation email — nothing comes back from Booking.com — so the form
@@ -74,6 +104,12 @@ export function ReservationsBlock({
   // (cancelled, or switched to editing another reservation) belongs to a form
   // that's gone and must not be poured into the one that's open now.
   const importSeq = useRef(0);
+  // The new reservation's form as it was when Edit was clicked, put back when
+  // the edit ends: Edit loads the reservation into the same fields, and used
+  // to wipe one half written there, pasted email and all.
+  const newEntry = useRef<NewReservationForm | null>(null);
+  // The reservation as Edit opened it, to tell whether it's been changed since.
+  const opened = useRef<ReservationFields | null>(null);
   function dropImport() {
     importSeq.current++;
     setImporting(false);
@@ -82,18 +118,23 @@ export function ReservationsBlock({
   }
 
   function reset() {
+    // After an edit, the new reservation as it was before it, if one was
+    // being written; otherwise a clean form, closed.
+    const before = editingId ? newEntry.current : null;
     dropImport();
     setEditingId(null);
-    setKind("stay");
-    setProvider("");
-    setReference("");
-    setStart("");
-    setEnd("");
-    setAmount("");
+    setKind(before?.kind ?? "stay");
+    setProvider(before?.provider ?? "");
+    setReference(before?.reference ?? "");
+    setStart(before?.start ?? "");
+    setEnd(before?.end ?? "");
+    setAmount(before?.amount ?? "");
     setError(null);
-    setOpen(false);
-    setPasteOpen(false);
-    setPasteText("");
+    setOpen(before?.open ?? false);
+    setPasteOpen(before?.pasteOpen ?? false);
+    setPasteText(before?.pasteText ?? "");
+    setImportMsg(before?.importMsg ?? null);
+    setPriceNote(before?.priceNote ?? null);
   }
 
   async function importFromPaste() {
@@ -175,17 +216,63 @@ export function ReservationsBlock({
     onChanged(id);
   }
 
+  /** Whether the reservation being edited has been changed since Edit. */
+  function editChanged(): boolean {
+    const was = opened.current;
+    return (
+      was !== null &&
+      (kind !== was.kind ||
+        provider !== was.provider ||
+        reference !== was.reference ||
+        start !== was.start ||
+        end !== was.end ||
+        amount !== was.amount)
+    );
+  }
+
   function startEdit(r: Reservation) {
+    // Open already: loading it again would throw away what's been changed.
+    if (r.id === editingId) return;
+    // Switching from another reservation's edit drops its changes, so only
+    // if you say so. Unchanged, it just switches.
+    if (
+      editingId !== null &&
+      editChanged() &&
+      !window.confirm("Discard your unsaved changes to the reservation you're editing?")
+    ) {
+      return;
+    }
+    if (editingId === null) {
+      newEntry.current = {
+        open,
+        kind,
+        provider,
+        reference,
+        start,
+        end,
+        amount,
+        pasteOpen,
+        pasteText,
+        // The reading is dropped below, so it comes back saying it wasn't
+        // read rather than looking as if it had been.
+        importMsg: importing
+          ? "That was still being read when you clicked Edit. Press Read it again."
+          : importMsg,
+        priceNote,
+      };
+    }
+    const fields = fieldsFor(r);
+    opened.current = fields;
     dropImport();
     setPasteOpen(false);
     setPasteText("");
     setEditingId(r.id);
-    setKind(r.kind);
-    setProvider(r.provider ?? "");
-    setReference(r.reference ?? "");
-    setStart(r.start ?? "");
-    setEnd(r.end ?? "");
-    setAmount(r.amountCents != null ? (r.amountCents / 100).toFixed(2) : "");
+    setKind(fields.kind);
+    setProvider(fields.provider);
+    setReference(fields.reference);
+    setStart(fields.start);
+    setEnd(fields.end);
+    setAmount(fields.amount);
     setError(null);
     setOpen(true);
   }
