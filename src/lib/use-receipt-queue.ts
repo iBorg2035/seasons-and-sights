@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { extractReceipt } from "@/lib/receipt";
+import { extractReceipt, type ReceiptExtraction } from "@/lib/receipt";
 import {
   claimNext,
   completeExtraction,
   dequeue as dequeueRow,
   failExtraction,
+  holdRead,
   isQueueAvailable,
   listQueue,
   retryFailed,
@@ -97,6 +98,25 @@ export function useReceiptQueue(
     [refresh]
   );
 
+  /**
+   * Keep a receipt already read in the list, to review later: one with
+   * nowhere else to wait. Resolves to whether it was kept.
+   */
+  const hold = useCallback(
+    async (result: ReceiptExtraction) => {
+      try {
+        // Throws where there's no IndexedDB, as where it's full.
+        await holdRead(tripId, result);
+      } catch {
+        return false;
+      }
+      // Kept either way; shown at the next refresh if not this one.
+      await refresh().catch(() => {});
+      return true;
+    },
+    [tripId, refresh]
+  );
+
   const retry = useCallback(
     async (id: string) => {
       await retryFailed(id);
@@ -112,6 +132,7 @@ export function useReceiptQueue(
     ready: items.filter((i) => i.status === "ready"),
     failed: items.filter((i) => i.status === "failed"),
     discard,
+    hold,
     retry,
     refresh,
   };

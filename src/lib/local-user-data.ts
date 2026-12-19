@@ -162,12 +162,13 @@ function isWellFormed(r: unknown): r is { id: string; updatedAt: number } {
   return typeof id === "string" && Number.isFinite(updatedAt);
 }
 
-/** How long sign-out waits to learn whether photos are held. */
+/** How long sign-out waits to learn whether receipts are held. */
 export const HELD_COUNT_TIMEOUT_MS = 3000;
 
 /**
- * Receipt photos held on this device for a later scan. They exist only here
- * — they're never uploaded — so clearing them loses them.
+ * Receipts held on this device: photos waiting to be read, and receipts read
+ * and waiting to be reviewed, with no photo. They exist only here — they're
+ * never uploaded — so clearing them loses them.
  *
  * `null` means "couldn't tell", and callers must warn on it. This used to
  * swallow a read error as 0, so a store that failed to open (quota, a

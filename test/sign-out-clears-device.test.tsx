@@ -327,11 +327,15 @@ describe("Sign out", () => {
     expect(getSavedTrips()).toHaveLength(1);
   });
 
-  it("warns about held receipt photos, which only exist on this device", async () => {
+  // Not "photos waiting to be scanned": some are receipts already read,
+  // waiting to be reviewed, with no photo.
+  it("warns about held receipts, which only exist on this device", async () => {
     seed();
     queue.countAll.mockResolvedValue(2);
     await clickSignOut();
-    expect(screen.getByRole("alertdialog").textContent).toMatch(/2 receipt photos waiting/);
+    expect(screen.getByRole("alertdialog").textContent).toMatch(
+      /2 receipts on this device that haven't been added as expenses will be deleted/
+    );
     await act(async () => {
       fireEvent.click(screen.getByText("Sign out anyway"));
     });
@@ -345,7 +349,7 @@ describe("Sign out", () => {
     seed();
     queue.countAll.mockRejectedValue(new Error("QuotaExceededError"));
     await clickSignOut();
-    expect(screen.getByRole("alertdialog").textContent).toMatch(/Couldn't check for receipt photos/);
+    expect(screen.getByRole("alertdialog").textContent).toMatch(/Couldn't check for receipts/);
     fireEvent.click(screen.getByText("Stay signed in"));
     expect(signOutMock).not.toHaveBeenCalled();
     expect(queue.clearAll).not.toHaveBeenCalled();

@@ -17,6 +17,10 @@ import { TRIP_RECORDS_EVENT } from "@/lib/trip-records";
 // opened with, so saving put back the other device's move and changes. And,
 // older, a form left open never took in changes made elsewhere, so saving
 // undid them. Now what's changed here stays, and the rest follows the plan.
+//
+// Bug: carrying on, the form lost focus: drawn anew, its field was a new
+// one, and typing went nowhere until it was clicked. Now focus goes to it,
+// with the text that was selected.
 
 vi.mock("@/lib/contexts/auth-context", () => ({ useAuth: () => ({ user: null }) }));
 vi.mock("@/lib/supabase/trip-records", () => ({
@@ -283,6 +287,117 @@ describe("a plan moved while it's being edited", () => {
     fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
     expect(confirm).not.toHaveBeenCalled();
     expect(plan().value).toBe("El Limón waterfall");
+  });
+});
+
+describe("focus in a plan's form, as the plan moves", () => {
+  it("stays in the field, with what was selected, when another device moves it to another day", () => {
+    const trip = planned();
+    const beach = listPlan(trip.id).find((i) => i.title === "Beach")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    type(plan(), "Beach at 4");
+    plan().focus();
+    plan().setSelectionRange(6, 8);
+
+    elsewhere(() => savePlanItem(trip.id, { ...beach, day: "2027-03-13" }));
+    const moved = plan(day(/Mar 13/));
+    expect(document.activeElement).toBe(moved);
+    expect([moved.selectionStart, moved.selectionEnd]).toEqual([6, 8]);
+    // And what's typed next goes into it, as typed: the caret isn't put back.
+    type(document.activeElement!, "Beach at 5");
+    expect(moved.value).toBe("Beach at 5");
+    expect(moved.selectionStart).toBe("Beach at 5".length);
+  });
+
+  it("stays in the field as the trip's dates leave the plan out, and take it back in", () => {
+    const trip = planned();
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    const note = () => screen.getByLabelText("Note") as HTMLInputElement;
+    const outside = () => screen.getByRole("region", { name: "Plans outside the trip's dates" });
+    type(note(), "Bring cash");
+    note().focus();
+
+    tripFrom(trip.id, "2027-03-13", "2027-03-16");
+    expect(document.activeElement).toBe(within(outside()).getByLabelText("Note"));
+    tripFrom(trip.id, "2027-03-12", "2027-03-15");
+    expect(document.activeElement).toBe(within(day(/Mar 12/)).getByLabelText("Note"));
+  });
+
+  // Review finding, checked: moved later in its own day, the plan's form
+  // stays the same one, and React moves it in the page. A browser takes focus
+  // off a field moved that way; React gives it back.
+  it("stays in the field, with what was selected, when it moves later in its own day", () => {
+    // jsdom keeps focus in a field moved in the page, so here it's taken off
+    // as a browser does.
+    for (const method of ["insertBefore", "appendChild"] as const) {
+      const real = Node.prototype[method] as (this: Node, ...args: Node[]) => Node;
+      vi.spyOn(Node.prototype, method).mockImplementation(function (this: Node, ...args: Node[]) {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && args[0].isConnected && args[0].contains(active)) {
+          active.blur();
+        }
+        return real.apply(this, args);
+      } as never);
+    }
+    const trip = planned((id) => {
+      savePlanItem(id, { day: "2027-03-12", time: "09:00", title: "Breakfast" });
+      savePlanItem(id, { day: "2027-03-12", time: "10:00", title: "Kayaks" });
+    });
+    const kayaks = listPlan(trip.id).find((i) => i.title === "Kayaks")!;
+    fireEvent.click(screen.getByLabelText("Edit Breakfast"));
+    plan().focus();
+    plan().setSelectionRange(2, 5);
+
+    elsewhere(() => savePlanItem(trip.id, { ...kayaks, time: "08:00" }));
+    const rows = within(day(/Mar 12/)).getAllByRole("listitem");
+    expect(rows.map((li) => li.textContent?.match(/Kayaks|Beach/)?.[0] ?? "form")).toEqual([
+      "Kayaks",
+      "form",
+      "Beach",
+    ]);
+    expect(document.activeElement).toBe(plan());
+    expect([plan().selectionStart, plan().selectionEnd]).toEqual([2, 5]);
+  });
+
+  it.each([
+    ["the day", () => screen.getByLabelText("Day")],
+    ["the time, with no text to select", () => screen.getByLabelText("Time (optional)")],
+    ["the map pin's remove button", () => screen.getByLabelText("Remove the map pin")],
+    ["Save", () => screen.getByText("Save")],
+    ["Cancel", () => screen.getByText("Cancel")],
+  ])("stays on %s", (_, get) => {
+    const trip = planned();
+    const falls = listPlan(trip.id).find((i) => i.title === "El Limón waterfall")!;
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    get().focus();
+
+    elsewhere(() => savePlanItem(trip.id, { ...falls, day: "2027-03-14" }));
+    expect(document.activeElement).toBe(get());
+    expect(day(/Mar 14/).contains(document.activeElement)).toBe(true);
+  });
+
+  it("stays where it was moved to, out of the form, even into another plan's", () => {
+    const trip = planned();
+    const beach = listPlan(trip.id).find((i) => i.title === "Beach")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    plan().focus();
+    fireEvent.click(screen.getByLabelText(/^Add a plan for .*Mar 14/));
+    const adding = plan(day(/Mar 14/));
+    adding.focus();
+
+    elsewhere(() => savePlanItem(trip.id, { ...beach, day: "2027-03-13" }));
+    expect(document.activeElement).toBe(adding);
+  });
+
+  it("isn't put back in a form opened afresh", () => {
+    const trip = planned();
+    const beach = listPlan(trip.id).find((i) => i.title === "Beach")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    plan().focus();
+    fireEvent.click(screen.getByText("Cancel"));
+    elsewhere(() => savePlanItem(trip.id, { ...beach, day: "2027-03-13" }));
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    expect(document.activeElement).not.toBe(plan());
   });
 });
 

@@ -17,6 +17,10 @@ import { addTraveler, listTravelers } from "@/lib/travelers";
 //
 // Bug: Edit on another entry or expense, while one was being edited, threw
 // away the changes made to it. Now it asks first, if there are any.
+//
+// Bug: "use this?" has room for one receipt, and a second one waiting for it
+// took its place, or was dropped when an edit ended. Now one with nowhere to
+// wait is kept in the list of receipts read, to review from there.
 
 // The receipt scanner and its IndexedDB queue are covered elsewhere: here a
 // scan just hands over a result, which a test can change, and a test can
@@ -40,23 +44,28 @@ vi.mock("@/components/ReceiptScanButton", () => ({
 const queued: {
   ready: { id: string; result: ReceiptExtraction }[];
   discard: ReturnType<typeof vi.fn>;
-} = { ready: [], discard: vi.fn() };
+  hold: ReturnType<typeof vi.fn>;
+} = { ready: [], discard: vi.fn(), hold: vi.fn() };
 vi.mock("@/lib/use-receipt-queue", () => ({
   useReceiptQueue: () => ({
     waiting: [],
     failed: [],
     ready: queued.ready,
     discard: queued.discard,
+    hold: queued.hold,
     retry: vi.fn(),
     refresh: vi.fn(),
   }),
 }));
+/** What's been kept in the list, by merchant. */
+const held = () => queued.hold.mock.calls.map(([result]) => (result as ReceiptExtraction).merchant);
 
 beforeEach(() => {
   localStorage.clear();
   scanner.result = scan;
   queued.ready = [];
   queued.discard = vi.fn();
+  queued.hold = vi.fn(async () => true);
 });
 afterEach(() => {
   cleanup();
@@ -337,9 +346,10 @@ describe("editing an expense", () => {
   });
 
   // Review finding, on that fix: a receipt scanned during the edit was
-  // dropped when the edit ended, for the one put aside. It's the newer, and
-  // as when two scans come in, the newer one stays.
-  it("keeps a receipt scanned during an edit and not used", () => {
+  // dropped when the edit ended, for the one put aside. Then the one put
+  // aside was dropped instead. Now the one on screen stays, and the one put
+  // aside is kept in the list.
+  it("keeps both receipts when one scanned during an edit is still waiting as it ends", () => {
     coffee();
     render(<Expenses />);
     type(field("expense-amount"), "30");
@@ -350,15 +360,17 @@ describe("editing an expense", () => {
     fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
     const waiting = () => screen.getByText(/use this\?/).textContent;
     expect(waiting()).toMatch(/Cafe/);
+    expect(held()).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(waiting()).toMatch(/Cafe/);
+    expect(held()).toEqual(["Night market"]);
     expect(form().amount).toBe("30");
   });
 
-  // With that scan put aside, its one slot looked free mid-edit: a queued
-  // receipt reviewed then would take it, and the edit ending would drop one
-  // of the two, its queue row already gone.
-  it("won't review a queued receipt over a scan put aside for the new expense", () => {
+  // A queued receipt reviewed mid-edit, with a scan put aside, was refused
+  // ("Finish this edit first"), as the edit ending would have dropped one of
+  // the two. Neither is dropped now, so it's reviewed like any other.
+  it("reviews a queued receipt during an edit, with a scan put aside, and keeps both", () => {
     queued.ready = [{ id: "q1", result: { ...scan, merchant: "Cafe", amount: "4" } }];
     coffee();
     render(<Expenses />);
@@ -367,11 +379,71 @@ describe("editing an expense", () => {
 
     editCoffee();
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
-    expect(
-      screen.getByText("Finish this edit first: a scan is waiting for the new expense.")
-    ).toBeTruthy();
-    expect(queued.discard).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(queued.discard).toHaveBeenCalledWith("q1");
+    // Into a row with an amount, it waits on "use this?".
+    expect(screen.getByText(/use this\?/).textContent).toMatch(/Cafe/);
     expect(form().amount).toBe("5.00");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText(/use this\?/).textContent).toMatch(/Cafe/);
+    expect(held()).toEqual(["Night market"]);
+    expect(form().amount).toBe("30");
+  });
+
+  it("keeps a receipt read while another waits in the list, rather than in its place", () => {
+    render(<Expenses />);
+    type(field("expense-amount"), "30");
+    fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+    scanner.result = { ...scan, merchant: "Cafe", amount: "4" };
+    fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+
+    expect(held()).toEqual(["Cafe"]);
+    expect(screen.getByText(/use this\?/).textContent).toMatch(/Night market/);
+    fireEvent.click(screen.getByRole("button", { name: "Use it" }));
+    expect(form()).toMatchObject({ amount: "450", currency: "THB", note: "Night market" });
+  });
+
+  it("doesn't put a receipt in the form over one waiting, with the amount cleared", () => {
+    render(<Expenses />);
+    type(field("expense-amount"), "30");
+    fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+    type(field("expense-amount"), "");
+    scanner.result = { ...scan, merchant: "Cafe", amount: "4" };
+    fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+
+    expect(held()).toEqual(["Cafe"]);
+    expect(form()).toMatchObject({ amount: "", note: "" });
+    expect(screen.getByText(/use this\?/).textContent).toMatch(/Night market/);
+  });
+
+  it("says what a receipt read when it can't be kept", async () => {
+    queued.hold = vi.fn(async () => false);
+    render(<Expenses />);
+    type(field("expense-amount"), "30");
+    fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+    scanner.result = { ...scan, merchant: "Cafe", amount: "4" };
+    fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't keep the receipt read as 4 THB at Cafe to review later: enter it by hand."
+    );
+    expect(screen.getByText(/use this\?/).textContent).toMatch(/Night market/);
+  });
+
+  // Review finding: one read with nothing legible came out as "read as  to
+  // review later".
+  it("says a receipt couldn't be kept, even one read with nothing to say", async () => {
+    queued.hold = vi.fn(async () => false);
+    render(<Expenses />);
+    type(field("expense-amount"), "30");
+    fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+    scanner.result = { ...scan, merchant: null, amount: null, currency: null };
+    fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't keep a receipt to review later: scan it again, or enter it by hand."
+    );
   });
 
   it("takes a duplicate warning for the new expense away during an edit, and gives it again", () => {
@@ -626,7 +698,6 @@ describe("editing an expense", () => {
     // was still offered for the next row edited, where "Use it" filled that
     // row in from the first one's receipt.
     it("keeps a receipt scanned for the first for the new expense, not the next row", () => {
-      queued.ready = [{ id: "q1", result: { ...scan, merchant: "Bakery", amount: "2" } }];
       coffee();
       tea();
       render(<Expenses />);
@@ -637,13 +708,6 @@ describe("editing an expense", () => {
       editTea();
       expect(form()).toMatchObject({ amount: "3.00", note: "Tea" });
       expect(screen.queryByText(/use this\?/)).toBeNull();
-      // Put aside with the new expense, it holds the one slot a queued
-      // receipt would need.
-      fireEvent.click(screen.getByRole("button", { name: "Review" }));
-      expect(screen.getByRole("alert").textContent).toBe(
-        "Finish this edit first: a scan is waiting for the new expense."
-      );
-      expect(queued.discard).not.toHaveBeenCalled();
 
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       fireEvent.click(screen.getByRole("button", { name: "Use it" }));
@@ -652,8 +716,10 @@ describe("editing an expense", () => {
     });
 
     // Review finding: put aside with the new expense, that receipt took the
-    // place of one already waiting there, which was gone for good.
-    it("won't switch rows while that would drop one of two waiting receipts", () => {
+    // place of one already waiting there, which was gone for good. Then the
+    // switch was refused until it was used or dismissed. Now it's kept in
+    // the list, and the switch goes ahead.
+    it("keeps a receipt from the first in the list when one waits for the new expense", () => {
       const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
       coffee();
       tea();
@@ -665,21 +731,17 @@ describe("editing an expense", () => {
       fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
 
       editTea();
-      expect(screen.getByRole("alert").textContent).toBe(
-        "Use or dismiss the scan above before editing another expense."
-      );
-      expect(form().note).toBe("Coffee");
-      expect(screen.getByText(/use this\?/).textContent).toMatch(/Cafe/);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(form()).toMatchObject({ amount: "3.00", note: "Tea" });
+      expect(screen.queryByText(/use this\?/)).toBeNull();
+      expect(held()).toEqual(["Cafe"]);
       expect(confirm).not.toHaveBeenCalled();
 
-      // Dismissed, it switches, and the one waiting for the new expense is
-      // back when the edit ends.
-      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-      editTea();
-      expect(form()).toMatchObject({ amount: "3.00", note: "Tea" });
+      // And the one waiting for the new expense is back when the edit ends.
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(screen.getByText(/use this\?/).textContent).toMatch(/Night market/);
       expect(form().amount).toBe("30");
+      expect(held()).toEqual(["Cafe"]);
     });
 
     it("keeps the changes when Edit is clicked again on the same row", () => {

@@ -165,3 +165,47 @@ describe("working through held receipts", () => {
     expect((await listQueue("t2"))[0].status).toBe("pending");
   });
 });
+
+describe("keeping a receipt already read", () => {
+  it("shows it with the ones the queue has read, and says it kept it", async () => {
+    const { result } = renderHook(() => useReceiptQueue("t1"));
+    let kept: boolean | undefined;
+    await act(async () => {
+      kept = await result.current.hold(OK);
+    });
+    expect(kept).toBe(true);
+    expect(result.current.ready.map((r) => r.result)).toEqual([OK]);
+    expect(await listQueue("t2")).toHaveLength(0);
+    expect(extractMock).not.toHaveBeenCalled();
+  });
+
+  // Each only while hold() starts: the queue's own reads, of this test and
+  // ones before, mustn't meet the failure.
+  it("says so when there's nowhere to keep it", async () => {
+    const { result } = renderHook(() => useReceiptQueue("t1"));
+    const store = globalThis.indexedDB;
+    let kept: boolean | undefined;
+    await act(async () => {
+      globalThis.indexedDB = undefined as unknown as IDBFactory;
+      const holding = result.current.hold(OK);
+      globalThis.indexedDB = store;
+      kept = await holding;
+    });
+    expect(kept).toBe(false);
+  });
+
+  it("says so when it can't be stored", async () => {
+    const { result } = renderHook(() => useReceiptQueue("t1"));
+    let kept: boolean | undefined;
+    await act(async () => {
+      const open = vi.spyOn(globalThis.indexedDB, "open").mockImplementation(() => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      });
+      const holding = result.current.hold(OK);
+      open.mockRestore();
+      kept = await holding;
+    });
+    expect(kept).toBe(false);
+    expect(await listQueue("t1")).toHaveLength(0);
+  });
+});

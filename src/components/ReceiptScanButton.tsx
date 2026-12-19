@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { compressForUpload, extractReceipt, type ReceiptExtraction } from "@/lib/receipt";
 import { enqueue, isQueueAvailable } from "@/lib/receipt-queue";
 import type { CurrencyCode } from "@/lib/money";
@@ -30,6 +30,13 @@ export function ReceiptScanButton({
 }) {
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Handed the result as the page is when it's read, not as it was when the
+  // photo was taken: what's in the form by then, or which expense it's for,
+  // decides where the result goes.
+  const extracted = useRef(onExtracted);
+  useLayoutEffect(() => {
+    extracted.current = onExtracted;
+  });
 
   /** Hold the photo, and say whether that worked. */
   async function hold(blob: Blob): Promise<boolean> {
@@ -71,7 +78,7 @@ export function ReceiptScanButton({
         onError("Couldn't read an amount off that receipt — enter it manually.");
         return;
       }
-      onExtracted(result);
+      extracted.current(result);
     } finally {
       setBusy(false);
     }

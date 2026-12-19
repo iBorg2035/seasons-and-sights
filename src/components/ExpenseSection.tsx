@@ -79,6 +79,12 @@ interface NewEntryForm {
   pendingExtraction: ReceiptExtraction | null;
 }
 
+/** What a receipt was read as, the way "use this?" puts it: "450 THB at Night market". */
+function readText(result: ReceiptExtraction): string {
+  const money = [result.amount, result.currency].filter(Boolean).join(" ");
+  return result.merchant ? `${money} at ${result.merchant}` : money;
+}
+
 /** A trip's rate for a currency as the rate field shows it: "" if it has none. */
 function tripRateText(tripId: string, currency: CurrencyCode): string {
   return String(rateFor(tripId, currency)?.unitsPerUsd ?? "");
@@ -311,6 +317,23 @@ export function ExpenseSection({
   const dayCurrency = currencyForDay?.(day);
   const queue = useReceiptQueue(tripId, { hintCurrency: dayCurrency });
 
+  /**
+   * Keep a read receipt with nowhere to wait, "use this?" having room for
+   * one, in the list above, with any read later. Failing that, say what it
+   * read, so it can still be typed in.
+   */
+  function holdInList(result: ReceiptExtraction) {
+    void queue.hold(result).then((kept) => {
+      if (kept) return;
+      const read = readText(result);
+      setError(
+        read
+          ? `Couldn't keep the receipt read as ${read} to review later: enter it by hand.`
+          : "Couldn't keep a receipt to review later: scan it again, or enter it by hand."
+      );
+    });
+  }
+
   // Whether the currency was picked, by hand or from a receipt, rather than
   // the day's taken; and whether the rate in the field was typed, rather than
   // the trip's filled in. An expense put back after an edit keeps a typed
@@ -401,10 +424,12 @@ export function ExpenseSection({
       setRateInput(
         before.started && before.rateTyped ? before.rateInput : tripRateText(tripId, code)
       );
-      // Unless a scan made during the edit is still waiting: it's the newer,
-      // and as when two scans come in, the newer one stays.
-      if (before.pendingExtraction && !pendingExtraction) {
-        setPendingExtraction(before.pendingExtraction);
+      // A scan put aside with it comes back, unless one scanned during the
+      // edit is still waiting: there's room for one, and the one on screen
+      // stays, so the other waits in the list above.
+      if (before.pendingExtraction) {
+        if (pendingExtraction) holdInList(before.pendingExtraction);
+        else setPendingExtraction(before.pendingExtraction);
       }
     }
     rateTyped.current = before?.started === true && before.rateTyped;
@@ -437,6 +462,13 @@ export function ExpenseSection({
   }
 
   function handleExtracted(result: ReceiptExtraction) {
+    // One is waiting on "use this?" already, which has room for one: this
+    // one waits in the list above, rather than taking its place, or being
+    // put in the form over it if the amount's been cleared meanwhile.
+    if (pendingExtraction) {
+      holdInList(result);
+      return;
+    }
     // A non-empty amount means someone was already mid-entry when this
     // arrived. Silently replacing what they typed would be worse than the
     // scan never having run, so it waits on an explicit "use this?" instead.
@@ -572,13 +604,6 @@ export function ExpenseSection({
   function startEdit(expense: Expense) {
     // Open already: loading it again would throw away what's been changed.
     if (expense.id === editingId) return;
-    // A scan waiting in the row being left goes with the new expense (below),
-    // which has one slot for it: with a scan already waiting there, one of the
-    // two would be dropped, so first this one's used or dismissed.
-    if (editing && pendingExtraction && newEntry.current?.pendingExtraction) {
-      setError("Use or dismiss the scan above before editing another expense.");
-      return;
-    }
     // Switching from another row's edit drops its changes, so only if you
     // say so. Unchanged, it just switches.
     if (
@@ -605,10 +630,15 @@ export function ExpenseSection({
       };
       // Used now, it would go into the row being edited.
       setPendingExtraction(null);
-    } else if (pendingExtraction && newEntry.current) {
+    } else if (pendingExtraction) {
       // Nor is one still waiting from the row being left for the next row:
-      // it goes with the new expense, as when an edit ends.
-      newEntry.current = { ...newEntry.current, pendingExtraction };
+      // it goes with the new expense, as when an edit ends, or into the list
+      // above if one's waiting there already.
+      if (newEntry.current && !newEntry.current.pendingExtraction) {
+        newEntry.current = { ...newEntry.current, pendingExtraction };
+      } else {
+        holdInList(pendingExtraction);
+      }
       setPendingExtraction(null);
     }
     // A warning that the new expense looks like one already logged is about
@@ -751,11 +781,6 @@ export function ExpenseSection({
                   // so this row stays queued until that one is dealt with.
                   if (pendingExtraction) {
                     setError("Use or dismiss the scan above before reviewing another.");
-                    return;
-                  }
-                  // Likewise one put aside with the new expense during an edit.
-                  if (editing && newEntry.current?.pendingExtraction) {
-                    setError("Finish this edit first: a scan is waiting for the new expense.");
                     return;
                   }
                   if (row.result) handleExtracted(row.result);
