@@ -148,6 +148,65 @@ interface FormDraft {
 /** A pin as one string, to tell whether it's changed. */
 const pinKey = (pin: Pin | null) => (pin ? `${pin.lat},${pin.lng},${pin.name}` : "");
 
+/** Whether a plan's title still names its pin's place ("… at 8" does). */
+const names = (title: string, pin: Pin) => title.toLowerCase().includes(pin.name.toLowerCase());
+
+/** What a plan's form holds. */
+interface PlanFields {
+  day: string;
+  time: string;
+  title: string;
+  note: string;
+  pin: Pin | null;
+}
+
+/** A plan as stored, in its form's terms; all empty for a new one. */
+function fieldsOf(item?: PlanItem): PlanFields {
+  return {
+    day: item?.day ?? "",
+    time: item?.time ?? "",
+    title: item?.title ?? "",
+    note: item?.note ?? "",
+    pin:
+      item?.lat != null && item?.lng != null
+        ? { lat: item.lat, lng: item.lng, name: item.place ?? item.title }
+        : null,
+  };
+}
+
+const sameFields = (a: PlanFields, b: PlanFields) =>
+  a.day === b.day &&
+  a.time === b.time &&
+  a.title === b.title &&
+  a.note === b.note &&
+  pinKey(a.pin) === pinKey(b.pin);
+
+/**
+ * A form's fields once its plan has changed elsewhere from `was` to `now`:
+ * the ones changed in the form stay as they are, the rest follow the plan.
+ */
+function follow(form: PlanFields, was: PlanFields, now: PlanFields): PlanFields {
+  const next: PlanFields = {
+    day: form.day === was.day ? now.day : form.day,
+    time: form.time === was.time ? now.time : form.time,
+    title: form.title === was.title ? now.title : form.title,
+    note: form.note === was.note ? now.note : form.note,
+    pin: pinKey(form.pin) === pinKey(was.pin) ? now.pin : form.pin,
+  };
+  // A pin goes with the title naming it, as typing in the title has it: a
+  // title changed here keeps the form's own pin over one from elsewhere
+  // that it doesn't name.
+  if (form.title !== was.title && next.pin && !names(next.title, next.pin)) next.pin = form.pin;
+  return next;
+}
+
+/** An edit open in a plan's form: the plan as it last drew it, and what it holds. */
+interface KeptEdit {
+  id: string;
+  seen: PlanFields;
+  form: PlanFields;
+}
+
 interface Pin {
   lat: number;
   lng: number;
@@ -163,6 +222,7 @@ function ItemForm({
   onSave,
   onCancel,
   onDirtyChange,
+  kept,
 }: {
   initial?: PlanItem;
   /** Offered when editing, so a plan can move to another day. */
@@ -173,33 +233,52 @@ function ItemForm({
   onCancel?: () => void;
   /** Told whether the form holds anything that closing it would lose. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Where an edit is kept as it goes, to carry on from if the form is drawn
+   *  again (see TripDaysView's editKept). */
+  kept?: { current: KeptEdit | null };
 }) {
-  const [day, setDay] = useState(initial?.day ?? "");
-  const [time, setTime] = useState(initial?.time ?? "");
-  const [title, setTitle] = useState(initial?.title ?? "");
-  const [note, setNote] = useState(initial?.note ?? "");
-  const [pin, setPin] = useState<Pin | null>(
-    initial?.lat != null && initial?.lng != null
-      ? { lat: initial.lat, lng: initial.lng, name: initial.place ?? initial.title }
-      : null
+  // Drawn again mid-edit, it carries on from what was in the form rather
+  // than starting over from the plan as stored.
+  const [seed] = useState(() =>
+    initial && kept?.current?.id === initial.id ? kept.current : null
   );
+  const stored = fieldsOf(initial);
+  const start = seed?.form ?? stored;
+  const [day, setDay] = useState(start.day);
+  const [time, setTime] = useState(start.time);
+  const [title, setTitle] = useState(start.title);
+  const [note, setNote] = useState(start.note);
+  const [pin, setPin] = useState<Pin | null>(start.pin);
   const [error, setError] = useState<string | null>(null);
   const [ideas, setIdeas] = useState<Sight[]>([]);
+  const form: PlanFields = { day, time, title, note, pin };
 
-  // What it opened with, kept from the first draw: a sync redrawing the plan
-  // being edited mustn't count as a change made here.
-  const [opened] = useState(() => ({ day, time, title, note, pin: pinKey(pin) }));
-  const dirty =
-    day !== opened.day ||
-    time !== opened.time ||
-    title !== opened.title ||
-    note !== opened.note ||
-    pinKey(pin) !== opened.pin;
+  // The plan as stored when last drawn, to tell what's been changed here from
+  // what's been changed elsewhere since.
+  const [seen, setSeen] = useState<PlanFields>(() => seed?.seen ?? stored);
+  if (!sameFields(seen, stored)) {
+    // Changed elsewhere while open, by a sync or the other device's move:
+    // what's been changed here stays, and the rest follows, so saving
+    // doesn't put back what the plan held before.
+    const next = follow(form, seen, stored);
+    setDay(next.day);
+    setTime(next.time);
+    setTitle(next.title);
+    setNote(next.note);
+    setPin(next.pin);
+    setSeen(stored);
+  }
+  // What closing it would lose: never a change made elsewhere, followed above.
+  const dirty = !sameFields(form, stored);
   useEffect(() => {
     onDirtyChange?.(dirty);
     // Closed, it has nothing left to lose.
     return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
+  const id = initial?.id;
+  useEffect(() => {
+    if (kept && id) kept.current = { id, seen, form: { day, time, title, note, pin } };
+  }, [kept, id, seen, day, time, title, note, pin]);
 
   useEffect(() => {
     if (!regionId || initial) return;
@@ -295,7 +374,7 @@ function ItemForm({
               setTitle(next);
               // Adding to a sight's name ("… at 8") keeps its place; typing
               // something that no longer names it is a different plan.
-              if (pin && !next.toLowerCase().includes(pin.name.toLowerCase())) setPin(null);
+              if (pin && !names(next, pin)) setPin(null);
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter") submit();
@@ -436,6 +515,13 @@ export function TripDaysView({ tripId }: { tripId: string }) {
   // Whether the plan form open for editing, and the one open for adding,
   // hold anything that closing them would lose (see openEdit and openAdd).
   const editDirty = useRef(false);
+  // The plan being edited, as its form stands. Kept here as well as in the
+  // form: a sync moving the plan to another day, or the trip's dates moving it
+  // into or out of "Outside the trip's dates", draws it in another list, where
+  // React builds its form anew. Cleared when an edit is opened, so one opened
+  // anew starts from the plan as stored; a form for another plan wouldn't
+  // take it up anyway (see ItemForm's kept).
+  const editKept = useRef<KeptEdit | null>(null);
   const addDirty = useRef(false);
   const markEditDirty = useCallback((dirty: boolean) => {
     editDirty.current = dirty;
@@ -470,6 +556,7 @@ export function TripDaysView({ tripId }: { tripId: string }) {
     ) {
       return;
     }
+    if (id !== editing) editKept.current = null;
     setEditing(id);
   }
   function openAdd(day: DayStamp) {
@@ -516,6 +603,7 @@ export function TripDaysView({ tripId }: { tripId: string }) {
             onSave={(d) => save(item, item.day, d)}
             onCancel={() => setEditing(null)}
             onDirtyChange={markEditDirty}
+            kept={editKept}
           />
         </li>
       );
@@ -627,6 +715,7 @@ export function TripDaysView({ tripId }: { tripId: string }) {
                       onSave={(d) => save(i, i.day, d)}
                       onCancel={() => setEditing(null)}
                       onDirtyChange={markEditDirty}
+                      kept={editKept}
                     />
                   </div>
                 ) : (
