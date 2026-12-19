@@ -572,6 +572,13 @@ export function ExpenseSection({
   function startEdit(expense: Expense) {
     // Open already: loading it again would throw away what's been changed.
     if (expense.id === editingId) return;
+    // A scan waiting in the row being left goes with the new expense (below),
+    // which has one slot for it: with a scan already waiting there, one of the
+    // two would be dropped, so first this one's used or dismissed.
+    if (editing && pendingExtraction && newEntry.current?.pendingExtraction) {
+      setError("Use or dismiss the scan above before editing another expense.");
+      return;
+    }
     // Switching from another row's edit drops its changes, so only if you
     // say so. Unchanged, it just switches.
     if (
@@ -597,6 +604,11 @@ export function ExpenseSection({
         pendingExtraction,
       };
       // Used now, it would go into the row being edited.
+      setPendingExtraction(null);
+    } else if (pendingExtraction && newEntry.current) {
+      // Nor is one still waiting from the row being left for the next row:
+      // it goes with the new expense, as when an edit ends.
+      newEntry.current = { ...newEntry.current, pendingExtraction };
       setPendingExtraction(null);
     }
     // A warning that the new expense looks like one already logged is about

@@ -622,6 +622,66 @@ describe("editing an expense", () => {
       expect(confirm).not.toHaveBeenCalled();
     });
 
+    // Review finding: a receipt scanned while editing one row, and not used,
+    // was still offered for the next row edited, where "Use it" filled that
+    // row in from the first one's receipt.
+    it("keeps a receipt scanned for the first for the new expense, not the next row", () => {
+      queued.ready = [{ id: "q1", result: { ...scan, merchant: "Bakery", amount: "2" } }];
+      coffee();
+      tea();
+      render(<Expenses />);
+      editCoffee();
+      fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+      expect(screen.queryByText(/use this\?/)).not.toBeNull();
+
+      editTea();
+      expect(form()).toMatchObject({ amount: "3.00", note: "Tea" });
+      expect(screen.queryByText(/use this\?/)).toBeNull();
+      // Put aside with the new expense, it holds the one slot a queued
+      // receipt would need.
+      fireEvent.click(screen.getByRole("button", { name: "Review" }));
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Finish this edit first: a scan is waiting for the new expense."
+      );
+      expect(queued.discard).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(screen.getByRole("button", { name: "Use it" }));
+      expect(form()).toMatchObject({ amount: "450", currency: "THB", note: "Night market" });
+      expect(listExpenses("t1").map((saved) => saved.note).sort()).toEqual(["Coffee", "Tea"]);
+    });
+
+    // Review finding: put aside with the new expense, that receipt took the
+    // place of one already waiting there, which was gone for good.
+    it("won't switch rows while that would drop one of two waiting receipts", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      coffee();
+      tea();
+      render(<Expenses />);
+      type(field("expense-amount"), "30");
+      fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+      editCoffee();
+      scanner.result = { ...scan, merchant: "Cafe", amount: "4" };
+      fireEvent.click(screen.getByRole("button", { name: "Scan a receipt" }));
+
+      editTea();
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Use or dismiss the scan above before editing another expense."
+      );
+      expect(form().note).toBe("Coffee");
+      expect(screen.getByText(/use this\?/).textContent).toMatch(/Cafe/);
+      expect(confirm).not.toHaveBeenCalled();
+
+      // Dismissed, it switches, and the one waiting for the new expense is
+      // back when the edit ends.
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      editTea();
+      expect(form()).toMatchObject({ amount: "3.00", note: "Tea" });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.getByText(/use this\?/).textContent).toMatch(/Night market/);
+      expect(form().amount).toBe("30");
+    });
+
     it("keeps the changes when Edit is clicked again on the same row", () => {
       const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
       coffee();

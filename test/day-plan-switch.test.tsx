@@ -1,13 +1,22 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { createTrip } from "@/lib/saved-trips";
+import { createTrip, setStopDates, updateTrip } from "@/lib/saved-trips";
 import { listPlan, removePlanItem, savePlanItem } from "@/lib/day-plan";
 import { TRIP_RECORDS_EVENT } from "@/lib/trip-records";
 
 // Bug: one plan is edited at a time, and one added at a time, so opening
 // another closed the first, and whatever had been changed or typed in it was
 // gone. Now it asks first, if there's anything to lose.
+//
+// Bug: a plan moved while it was being edited, by another device or by the
+// trip's dates, had its form drawn again in its new place, starting over:
+// what had been typed was gone, without a word. Now the form carries on.
+//
+// Review finding: carrying on, it held on to the day and everything else it
+// opened with, so saving put back the other device's move and changes. And,
+// older, a form left open never took in changes made elsewhere, so saving
+// undid them. Now what's changed here stays, and the rest follows the plan.
 
 vi.mock("@/lib/contexts/auth-context", () => ({ useAuth: () => ({ user: null }) }));
 vi.mock("@/lib/supabase/trip-records", () => ({
@@ -42,6 +51,17 @@ const day = (label: RegExp) => screen.getByRole("listitem", { name: label });
 const plan = (within_: HTMLElement = document.body) =>
   within(within_).getByLabelText("What's the plan") as HTMLInputElement;
 const type = (element: Element, value: string) => fireEvent.change(element, { target: { value } });
+// As another device does it: the change lands in storage, then the page is told.
+const elsewhere = (change: () => void) =>
+  act(() => {
+    change();
+    window.dispatchEvent(new Event(TRIP_RECORDS_EVENT));
+  });
+/** The trip's three days, from `start`, as set on another device or tab. */
+const tripFrom = (tripId: string, start: string, end: string) =>
+  act(() => {
+    updateTrip(tripId, (t) => setStopDates(t, 0, { start, end }));
+  });
 
 beforeEach(() => {
   localStorage.clear();
@@ -100,13 +120,6 @@ describe("editing a plan, then another", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  // As another device does it: the change lands in storage, then the page is told.
-  const elsewhere = (change: () => void) =>
-    act(() => {
-      change();
-      window.dispatchEvent(new Event(TRIP_RECORDS_EVENT));
-    });
-
   it("doesn't count a change synced from elsewhere as one made here", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const trip = planned();
@@ -144,6 +157,241 @@ describe("editing a plan, then another", () => {
     expect(plan().value).toBe("Beach at 4");
     expect(confirm).not.toHaveBeenCalled();
     expect(listPlan(trip.id).map((i) => i.title).sort()).toEqual(["Beach at 4", "El Limón waterfall"]);
+  });
+});
+
+describe("a plan moved while it's being edited", () => {
+  it("keeps what's typed when another device moves it to another day", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const trip = planned();
+    const beach = listPlan(trip.id).find((i) => i.title === "Beach")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    type(plan(), "Beach at 4");
+    type(screen.getByLabelText("Note"), "Bring cash");
+
+    elsewhere(() => savePlanItem(trip.id, { ...beach, day: "2027-03-13" }));
+    expect(within(day(/Mar 12/)).queryByLabelText("What's the plan")).toBeNull();
+    expect(plan(day(/Mar 13/)).value).toBe("Beach at 4");
+    expect((within(day(/Mar 13/)).getByLabelText("Note") as HTMLInputElement).value).toBe(
+      "Bring cash"
+    );
+    // Still changed, so still asked about.
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(plan().value).toBe("Beach at 4");
+  });
+
+  it("keeps the time and map pin changed here, and takes the day it was moved to", () => {
+    const trip = planned();
+    const falls = listPlan(trip.id).find((i) => i.title === "El Limón waterfall")!;
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    type(screen.getByLabelText("Time (optional)"), "09:00");
+    fireEvent.click(screen.getByLabelText("Remove the map pin"));
+
+    elsewhere(() => savePlanItem(trip.id, { ...falls, day: "2027-03-14" }));
+    const form = day(/Mar 14/);
+    expect((within(form).getByLabelText("Time (optional)") as HTMLInputElement).value).toBe("09:00");
+    expect((within(form).getByLabelText("Day") as HTMLSelectElement).value).toBe("2027-03-14");
+    expect(within(form).queryByText(/On the map as/)).toBeNull();
+
+    fireEvent.click(within(form).getByText("Save"));
+    expect(listPlan(trip.id).find((i) => i.id === falls.id)).toMatchObject({
+      day: "2027-03-14",
+      time: "09:00",
+    });
+  });
+
+  it("keeps a day picked here over the one it was moved to elsewhere", () => {
+    const trip = planned();
+    const beach = listPlan(trip.id).find((i) => i.title === "Beach")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    type(screen.getByLabelText("Day"), "2027-03-14");
+
+    elsewhere(() => savePlanItem(trip.id, { ...beach, day: "2027-03-13" }));
+    const form = day(/Mar 13/);
+    expect((within(form).getByLabelText("Day") as HTMLSelectElement).value).toBe("2027-03-14");
+    fireEvent.click(within(form).getByText("Save"));
+    expect(listPlan(trip.id).find((i) => i.id === beach.id)!.day).toBe("2027-03-14");
+  });
+
+  it("doesn't ask about a plan that was only moved elsewhere", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const trip = planned();
+    const beach = listPlan(trip.id).find((i) => i.title === "Beach")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    elsewhere(() => savePlanItem(trip.id, { ...beach, day: "2027-03-13" }));
+    expect(plan(day(/Mar 13/)).value).toBe("Beach");
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(plan().value).toBe("El Limón waterfall");
+  });
+
+  // Review finding: told to discard one plan's changes and open another, it
+  // kept them in case that form came back, until the other's form took the
+  // place. With the other plan gone that same moment, they came back.
+  it("doesn't bring back changes discarded for a plan gone the same moment", () => {
+    const trip = planned();
+    const falls = listPlan(trip.id).find((i) => i.title === "El Limón waterfall")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    type(plan(), "Beach at 4");
+    vi.spyOn(window, "confirm").mockImplementation(() => {
+      // A sync deleting it lands as the switch is confirmed.
+      removePlanItem(trip.id, falls.id);
+      window.dispatchEvent(new Event(TRIP_RECORDS_EVENT));
+      return true;
+    });
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    expect(screen.queryByLabelText("What's the plan")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    expect(plan().value).toBe("Beach");
+  });
+
+  it("keeps what's typed when the trip's dates leave it out, and take it back in", () => {
+    const trip = planned();
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    type(plan(), "Beach at 4");
+    const outside = () => screen.getByRole("region", { name: "Plans outside the trip's dates" });
+
+    tripFrom(trip.id, "2027-03-13", "2027-03-16");
+    expect(plan(outside()).value).toBe("Beach at 4");
+    tripFrom(trip.id, "2027-03-12", "2027-03-15");
+    expect(plan(day(/Mar 12/)).value).toBe("Beach at 4");
+
+    // Closed, it's over: the next edit starts from the plan as stored.
+    tripFrom(trip.id, "2027-03-13", "2027-03-16");
+    fireEvent.click(within(outside()).getByText("Cancel"));
+    fireEvent.click(screen.getByLabelText("Move Beach"));
+    expect(plan(outside()).value).toBe("Beach");
+  });
+
+  it("starts the plan's next edit from what's stored, once that one is closed", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const trip = planned();
+    const beach = listPlan(trip.id).find((i) => i.title === "Beach")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    type(plan(), "Beach at 4");
+    elsewhere(() => savePlanItem(trip.id, { ...beach, day: "2027-03-13" }));
+    fireEvent.click(screen.getByText("Cancel"));
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    expect(plan().value).toBe("Beach");
+
+    type(plan(), "Beach at 5");
+    fireEvent.click(screen.getByText("Save"));
+    fireEvent.click(screen.getByLabelText("Edit Beach at 5"));
+    expect(plan().value).toBe("Beach at 5");
+    // Opened afresh, so nothing in it is a change.
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(plan().value).toBe("El Limón waterfall");
+  });
+});
+
+describe("a plan changed elsewhere while it's being edited", () => {
+  it("takes in changes to what hasn't been changed here, so Save keeps them", () => {
+    const trip = planned();
+    const falls = listPlan(trip.id).find((i) => i.title === "El Limón waterfall")!;
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    type(screen.getByLabelText("Note"), "Bring cash");
+
+    elsewhere(() =>
+      savePlanItem(trip.id, {
+        ...falls,
+        title: "Limón falls",
+        time: "10:00",
+        lat: undefined,
+        lng: undefined,
+        place: undefined,
+      })
+    );
+    expect(plan().value).toBe("Limón falls");
+    expect((screen.getByLabelText("Time (optional)") as HTMLInputElement).value).toBe("10:00");
+    expect(screen.queryByText(/On the map as/)).toBeNull();
+    expect((screen.getByLabelText("Note") as HTMLInputElement).value).toBe("Bring cash");
+
+    fireEvent.click(screen.getByText("Save"));
+    const saved = listPlan(trip.id).find((i) => i.id === falls.id)!;
+    expect(saved).toMatchObject({ title: "Limón falls", time: "10:00", note: "Bring cash" });
+    expect(saved.lat).toBeUndefined();
+  });
+
+  it("keeps what's typed here over a change elsewhere to the same field", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const trip = planned();
+    const beach = listPlan(trip.id).find((i) => i.title === "Beach")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    type(plan(), "Beach at 4");
+
+    elsewhere(() => savePlanItem(trip.id, { ...beach, title: "Beach club" }));
+    expect(plan().value).toBe("Beach at 4");
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("Save"));
+    expect(listPlan(trip.id).find((i) => i.id === beach.id)!.title).toBe("Beach at 4");
+  });
+
+  // Review finding: merged field by field, a title changed here could be
+  // saved with a pin picked elsewhere for another place.
+  it("keeps the map pin a title changed here names, over one picked elsewhere", () => {
+    const trip = planned();
+    const falls = listPlan(trip.id).find((i) => i.title === "El Limón waterfall")!;
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    type(plan(), "El Limón waterfall at 9");
+
+    elsewhere(() =>
+      savePlanItem(trip.id, {
+        ...falls,
+        title: "Playa Rincón",
+        lat: 19.03,
+        lng: -69.21,
+        place: "Playa Rincón",
+      })
+    );
+    expect(plan().value).toBe("El Limón waterfall at 9");
+    expect(screen.getByText(/On the map as/).textContent).toMatch(/El Limón waterfall/);
+    fireEvent.click(screen.getByText("Save"));
+    expect(listPlan(trip.id).find((i) => i.id === falls.id)).toMatchObject({
+      title: "El Limón waterfall at 9",
+      lat: 19.28,
+      lng: -69.44,
+      place: "El Limón waterfall",
+    });
+  });
+
+  it("takes a pin moved elsewhere that the title changed here still names", () => {
+    const trip = planned();
+    const falls = listPlan(trip.id).find((i) => i.title === "El Limón waterfall")!;
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    type(plan(), "El Limón waterfall at 9");
+    elsewhere(() => savePlanItem(trip.id, { ...falls, lat: 19.3, lng: -69.45 }));
+    fireEvent.click(screen.getByText("Save"));
+    expect(listPlan(trip.id).find((i) => i.id === falls.id)).toMatchObject({
+      title: "El Limón waterfall at 9",
+      lat: 19.3,
+      lng: -69.45,
+    });
+  });
+
+  it("takes a pin changed elsewhere when the title wasn't changed here", () => {
+    const trip = planned();
+    const falls = listPlan(trip.id).find((i) => i.title === "El Limón waterfall")!;
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    type(screen.getByLabelText("Note"), "Bring cash");
+    elsewhere(() =>
+      savePlanItem(trip.id, { ...falls, lat: 19.03, lng: -69.21, place: "Playa Rincón" })
+    );
+    expect(screen.getByText(/On the map as/).textContent).toMatch(/Playa Rincón/);
+  });
+
+  it("doesn't ask once what's typed here has been saved elsewhere too", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const trip = planned();
+    const beach = listPlan(trip.id).find((i) => i.title === "Beach")!;
+    fireEvent.click(screen.getByLabelText("Edit Beach"));
+    type(screen.getByLabelText("Note"), "Bring cash");
+    elsewhere(() => savePlanItem(trip.id, { ...beach, note: "Bring cash" }));
+    fireEvent.click(screen.getByLabelText("Edit El Limón waterfall"));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(plan().value).toBe("El Limón waterfall");
   });
 });
 
