@@ -59,6 +59,8 @@ export function JournalSection({
   // rather than the edited entry's, and any entry half written, which Edit
   // used to wipe.
   const newEntry = useRef({ day, text });
+  // The entry as Edit opened it, to tell whether it's been changed since.
+  const opened = useRef({ day, text });
   const [error, setError] = useState<string | null>(null);
 
   function submit() {
@@ -83,7 +85,19 @@ export function JournalSection({
   }
 
   function startEdit(entry: JournalEntry) {
+    // Open already: loading it again would throw away what's been changed.
+    if (entry.id === editingId) return;
+    // Switching from another entry's edit drops its changes, so only if you
+    // say so. Unchanged, it just switches.
+    if (
+      editingId !== null &&
+      (text !== opened.current.text || day !== opened.current.day) &&
+      !window.confirm("Discard your unsaved changes to the entry you're editing?")
+    ) {
+      return;
+    }
     if (editingId === null) newEntry.current = { day, text };
+    opened.current = { day: entry.day, text: entry.text };
     setEditingId(entry.id);
     setDay(entry.day);
     setText(entry.text);

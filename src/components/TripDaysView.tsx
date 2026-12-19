@@ -145,6 +145,9 @@ interface FormDraft {
   place?: string;
 }
 
+/** A pin as one string, to tell whether it's changed. */
+const pinKey = (pin: Pin | null) => (pin ? `${pin.lat},${pin.lng},${pin.name}` : "");
+
 interface Pin {
   lat: number;
   lng: number;
@@ -159,6 +162,7 @@ function ItemForm({
   plannedTitles,
   onSave,
   onCancel,
+  onDirtyChange,
 }: {
   initial?: PlanItem;
   /** Offered when editing, so a plan can move to another day. */
@@ -167,6 +171,8 @@ function ItemForm({
   plannedTitles: Set<string>;
   onSave: (draft: FormDraft) => string | null;
   onCancel?: () => void;
+  /** Told whether the form holds anything that closing it would lose. */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [day, setDay] = useState(initial?.day ?? "");
   const [time, setTime] = useState(initial?.time ?? "");
@@ -179,6 +185,21 @@ function ItemForm({
   );
   const [error, setError] = useState<string | null>(null);
   const [ideas, setIdeas] = useState<Sight[]>([]);
+
+  // What it opened with, kept from the first draw: a sync redrawing the plan
+  // being edited mustn't count as a change made here.
+  const [opened] = useState(() => ({ day, time, title, note, pin: pinKey(pin) }));
+  const dirty =
+    day !== opened.day ||
+    time !== opened.time ||
+    title !== opened.title ||
+    note !== opened.note ||
+    pinKey(pin) !== opened.pin;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    // Closed, it has nothing left to lose.
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   useEffect(() => {
     if (!regionId || initial) return;
@@ -412,6 +433,17 @@ export function TripDaysView({ tripId }: { tripId: string }) {
   // moved) are still the traveler's, and they need to see them to move them.
   const stranded = useMemo(() => items.filter((i) => !dayset.has(i.day)), [items, dayset]);
 
+  // Whether the plan form open for editing, and the one open for adding,
+  // hold anything that closing them would lose (see openEdit and openAdd).
+  const editDirty = useRef(false);
+  const addDirty = useRef(false);
+  const markEditDirty = useCallback((dirty: boolean) => {
+    editDirty.current = dirty;
+  }, []);
+  const markAddDirty = useCallback((dirty: boolean) => {
+    addDirty.current = dirty;
+  }, []);
+
   if (!loaded) return <div className="h-40 animate-pulse rounded-2xl bg-slate-100" />;
 
   if (!trip) {
@@ -426,6 +458,29 @@ export function TripDaysView({ tripId }: { tripId: string }) {
         </Link>
       </div>
     );
+  }
+
+  // One plan open for editing at a time, and one for adding: opening another
+  // closes it, so first asks if that would lose what's in it.
+  function openEdit(id: string) {
+    if (
+      editing !== null &&
+      editDirty.current &&
+      !window.confirm("Discard your unsaved changes to the plan you're editing?")
+    ) {
+      return;
+    }
+    setEditing(id);
+  }
+  function openAdd(day: DayStamp) {
+    if (
+      adding !== null &&
+      addDirty.current &&
+      !window.confirm(`Discard the plan you were adding for ${fmtLong(adding)}?`)
+    ) {
+      return;
+    }
+    setAdding(day);
   }
 
   function save(existing: PlanItem | undefined, day: DayStamp, d: FormDraft) {
@@ -460,6 +515,7 @@ export function TripDaysView({ tripId }: { tripId: string }) {
             plannedTitles={new Set()}
             onSave={(d) => save(item, item.day, d)}
             onCancel={() => setEditing(null)}
+            onDirtyChange={markEditDirty}
           />
         </li>
       );
@@ -514,7 +570,7 @@ export function TripDaysView({ tripId }: { tripId: string }) {
           )}
           <button
             type="button"
-            onClick={() => setEditing(item.id)}
+            onClick={() => openEdit(item.id)}
             aria-label={`Edit ${item.title}`}
             className="font-medium text-teal-700 hover:underline"
           >
@@ -570,6 +626,7 @@ export function TripDaysView({ tripId }: { tripId: string }) {
                       plannedTitles={new Set()}
                       onSave={(d) => save(i, i.day, d)}
                       onCancel={() => setEditing(null)}
+                      onDirtyChange={markEditDirty}
                     />
                   </div>
                 ) : (
@@ -578,7 +635,7 @@ export function TripDaysView({ tripId }: { tripId: string }) {
                     <span className="min-w-0 flex-1 truncate">{i.title}</span>
                     <button
                       type="button"
-                      onClick={() => setEditing(i.id)}
+                      onClick={() => openEdit(i.id)}
                       aria-label={`Move ${i.title}`}
                       className="text-xs font-medium text-teal-700 hover:underline"
                     >
@@ -679,11 +736,12 @@ export function TripDaysView({ tripId }: { tripId: string }) {
                       plannedTitles={new Set(dayItems.map((i) => i.title.toLowerCase()))}
                       onSave={(d) => save(undefined, day, d)}
                       onCancel={() => setAdding(null)}
+                      onDirtyChange={markAddDirty}
                     />
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setAdding(day)}
+                      onClick={() => openAdd(day)}
                       aria-label={`Add a plan for ${fmtLong(day)}`}
                       className="text-xs font-medium text-teal-700 hover:underline"
                     >
