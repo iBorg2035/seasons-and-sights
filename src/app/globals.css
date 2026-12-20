@@ -103,8 +103,21 @@ h3 {
 .dark .bg-white {
   background-color: #0a1014; /* near-black card surface */
 }
-.dark .bg-slate-50 {
+/* A light background with an opacity suffix (bg-slate-50/60) is a class of its
+   own, so each one used needs its selector listed here too: unlisted, it
+   stays a pale grey box behind text that's been lightened for dark mode.
+   test/dark-mode-surfaces.test.ts checks every one used is listed. */
+.dark .bg-slate-50,
+.dark .bg-slate-50\/60 {
   background-color: #0d1419; /* marginally lighter sub-surface (detail panels) */
+}
+/* Loading placeholders, progress-bar tracks, number badges and code chips:
+   unlisted, they flashed near-white on the black page. */
+.dark .bg-slate-100 {
+  background-color: #121a20;
+}
+.dark .bg-slate-200 {
+  background-color: #1a242c; /* hairline dividers, as the borders */
 }
 .dark .border-slate-200,
 .dark .border-slate-100,
@@ -183,10 +196,12 @@ h3 {
   background-color: rgba(245, 158, 11, 0.16);
 }
 .dark .bg-sky-50,
+.dark .bg-sky-50\/60,
 .dark .bg-sky-100 {
   background-color: rgba(56, 189, 248, 0.16);
 }
 .dark .bg-emerald-50,
+.dark .bg-emerald-50\/50,
 .dark .bg-emerald-100 {
   background-color: rgba(16, 185, 129, 0.16);
 }
@@ -199,6 +214,7 @@ h3 {
   background-color: rgba(139, 92, 246, 0.18);
 }
 .dark .bg-teal-50,
+.dark .bg-teal-50\/60,
 .dark .bg-teal-100 {
   background-color: rgba(45, 212, 191, 0.18);
 }
@@ -209,6 +225,9 @@ h3 {
 .dark .text-amber-800 { color: #fcd34d; }
 .dark .text-sky-800 { color: #7dd3fc; }
 .dark .text-emerald-800 { color: #6ee7b7; }
+/* rose-700 is the error text, on the cards and in the rose-50 banners alike:
+   left dark red, it read at under 3:1 on both. */
+.dark .text-rose-700,
 .dark .text-rose-800 { color: #fda4af; }
 .dark .text-violet-800 { color: #c4b5fd; }
 .dark .text-teal-800 { color: #5eead4; }

@@ -60,7 +60,7 @@ export function RegionCard({
         </div>
         <AddToTripButton
           regionId={region.id}
-          className="absolute left-2 top-2 z-20 rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur transition hover:bg-white"
+          className="absolute left-2 top-2 z-20 rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur transition hover:bg-white dark:bg-black/60 dark:hover:bg-black/75"
         />
       </div>
 
