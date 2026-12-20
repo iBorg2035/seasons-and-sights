@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   getTrip,
@@ -200,11 +200,40 @@ function follow(form: PlanFields, was: PlanFields, now: PlanFields): PlanFields 
   return next;
 }
 
-/** An edit open in a plan's form: the plan as it last drew it, and what it holds. */
+/** Where focus is in a plan's form: the field (its data-field), and what's
+ *  selected in it, where it can say. */
+interface FocusSpot {
+  field: string;
+  start: number | null;
+  end: number | null;
+  direction: "forward" | "backward" | "none" | null;
+}
+
+/** The focused field of a form, and what's selected in it. */
+function focusIn(box: HTMLElement): FocusSpot | null {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || !box.contains(el) || !el.dataset.field) return null;
+  const spot: FocusSpot = { field: el.dataset.field, start: null, end: null, direction: null };
+  if (el instanceof HTMLInputElement) {
+    try {
+      // null for a field with no text to select, such as the time.
+      spot.start = el.selectionStart;
+      spot.end = el.selectionEnd;
+      spot.direction = el.selectionDirection;
+    } catch {
+      // Older browsers throw there instead.
+    }
+  }
+  return spot;
+}
+
+/** An edit open in a plan's form: the plan as it last drew it, and what it
+ *  holds; and where focus was in it, as it was last drawn. */
 interface KeptEdit {
   id: string;
   seen: PlanFields;
   form: PlanFields;
+  focus?: FocusSpot | null;
 }
 
 interface Pin {
@@ -280,6 +309,31 @@ function ItemForm({
     if (kept && id) kept.current = { id, seen, form: { day, time, title, note, pin } };
   }, [kept, id, seen, day, time, title, note, pin]);
 
+  // Moved to another list, by a sync or the trip's dates, the form is drawn
+  // anew there (see TripDaysView's editKept), and the field being typed in
+  // leaves the page, taking focus with it: typing would go nowhere. So as the
+  // form goes, note where focus is in it, and put it back in the one drawn
+  // anew. Only if it was in it: focus moved on purpose, such as to another
+  // plan's buttons, stays put. (Moved within its list, the form stays the
+  // same, and React keeps focus where it was.)
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    // Noted on the edit this form carries on from, as the form before it went.
+    const spot = seed?.focus;
+    if (el && spot) {
+      const field = el.querySelector<HTMLElement>(`[data-field="${spot.field}"]`);
+      field?.focus();
+      // Not for a field with no text to select, such as the time.
+      if (field instanceof HTMLInputElement && spot.start !== null) {
+        field.setSelectionRange(spot.start, spot.end, spot.direction ?? undefined);
+      }
+    }
+    return () => {
+      if (el && kept && id && kept.current?.id === id) kept.current.focus = focusIn(el);
+    };
+  }, [kept, id, seed]);
+
   useEffect(() => {
     if (!regionId || initial) return;
     let live = true;
@@ -315,7 +369,7 @@ function ItemForm({
   const unplanned = ideas.filter((s) => !plannedTitles.has(s.name.toLowerCase()));
 
   return (
-    <div className="space-y-2">
+    <div ref={box} className="space-y-2">
       {unplanned.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] text-slate-400">Ideas:</span>
@@ -342,6 +396,7 @@ function ItemForm({
               value={day}
               onChange={(e) => setDay(e.target.value)}
               aria-label="Day"
+              data-field="day"
               className="mt-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
             >
               {!days.some((d) => d.day === day) && day && (
@@ -362,6 +417,7 @@ function ItemForm({
             value={time}
             onChange={(e) => setTime(e.target.value)}
             aria-label="Time (optional)"
+            data-field="time"
             className="mt-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
           />
         </label>
@@ -382,6 +438,7 @@ function ItemForm({
             maxLength={MAX_PLAN_TITLE}
             placeholder="Whale-watching boat, lunch at the market…"
             aria-label="What's the plan"
+            data-field="title"
             className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
           />
         </label>
@@ -393,6 +450,7 @@ function ItemForm({
             type="button"
             onClick={() => setPin(null)}
             aria-label="Remove the map pin"
+            data-field="unpin"
             className="rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             ×
@@ -406,11 +464,13 @@ function ItemForm({
           maxLength={MAX_PLAN_NOTE}
           placeholder="Note (optional): meeting point, what to bring…"
           aria-label="Note"
+          data-field="note"
           className="min-w-[12rem] flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
         />
         <button
           type="button"
           onClick={submit}
+          data-field="save"
           className="rounded-lg bg-sky-800 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-900"
         >
           {initial ? "Save" : "Add to this day"}
@@ -419,6 +479,7 @@ function ItemForm({
           <button
             type="button"
             onClick={onCancel}
+            data-field="cancel"
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
           >
             Cancel
@@ -515,10 +576,10 @@ export function TripDaysView({ tripId }: { tripId: string }) {
   // Whether the plan form open for editing, and the one open for adding,
   // hold anything that closing them would lose (see openEdit and openAdd).
   const editDirty = useRef(false);
-  // The plan being edited, as its form stands. Kept here as well as in the
-  // form: a sync moving the plan to another day, or the trip's dates moving it
-  // into or out of "Outside the trip's dates", draws it in another list, where
-  // React builds its form anew. Cleared when an edit is opened, so one opened
+  // The plan being edited, as its form stands, and where focus is in it. Kept
+  // here as well as in the form: a sync moving the plan to another day, or the
+  // trip's dates moving it into or out of "Outside the trip's dates", draws it
+  // in another list, where React builds its form anew. Cleared when an edit is opened, so one opened
   // anew starts from the plan as stored; a form for another plan wouldn't
   // take it up anyway (see ItemForm's kept).
   const editKept = useRef<KeptEdit | null>(null);

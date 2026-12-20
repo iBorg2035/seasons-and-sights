@@ -150,6 +150,35 @@ export async function enqueue(
 }
 
 /**
+ * Keep a receipt already read, to review later, like one read from the
+ * queue: one read while another was waiting on "use this?", which has room
+ * for one. No photo, so nothing to count against the cap.
+ */
+export async function holdRead(
+  tripId: string,
+  result: ReceiptExtraction,
+  now: number = Date.now()
+): Promise<string> {
+  const db = await openDb();
+  const id = crypto.randomUUID();
+  try {
+    await runTx(db, "readwrite", (store) =>
+      store.put({
+        id,
+        tripId,
+        status: "ready",
+        result,
+        attempts: 0,
+        createdAt: now,
+      } satisfies QueuedReceipt)
+    );
+  } finally {
+    db.close();
+  }
+  return id;
+}
+
+/**
  * Take the next pending receipt, marking it claimed in the same transaction.
  *
  * The read and the write share one readwrite transaction, so two tabs racing
@@ -318,9 +347,10 @@ export async function clearQueue(tripId: string): Promise<void> {
 }
 
 /**
- * How many photos are held on this device, across every trip — the same set
- * `clearAllQueues` removes, so a warning built on it covers photos of trips
- * no longer in the list too. Throws when the store can't be read.
+ * How many receipts are held on this device, across every trip: photos, and
+ * receipts read and waiting to be reviewed. The same set `clearAllQueues`
+ * removes, so a warning built on it covers trips no longer in the list too.
+ * Throws when the store can't be read.
  */
 export async function countAllQueued(): Promise<number> {
   const db = await openDb();

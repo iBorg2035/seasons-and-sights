@@ -105,11 +105,11 @@ export function AccountMenu() {
       if (held === null) {
         // Couldn't read the photo store — say so rather than guess "none".
         losses.push(
-          "Couldn't check for receipt photos waiting to be scanned on this device. Any there will be deleted."
+          "Couldn't check for receipts on this device that haven't been added as expenses. Any there will be deleted."
         );
       } else if (held > 0) {
         losses.push(
-          `${held} receipt photo${held === 1 ? "" : "s"} waiting to be scanned will be deleted.`
+          `${held} receipt${held === 1 ? "" : "s"} on this device that haven't been added as expenses will be deleted.`
         );
       }
     } finally {

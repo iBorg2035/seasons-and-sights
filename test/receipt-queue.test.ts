@@ -14,6 +14,7 @@ import {
   dequeue,
   enqueue,
   failExtraction,
+  holdRead,
   listQueue,
   retryFailed,
 } from "@/lib/receipt-queue";
@@ -248,6 +249,30 @@ describe("failures", () => {
     await retryFailed(claimed!.id);
 
     expect((await listQueue("t1"))[0].status).toBe("ready");
+  });
+});
+
+// A receipt read while another waited on "use this?" took its place. Now
+// it's kept here, as if the queue had read it.
+describe("keeping a receipt already read", () => {
+  it("lists it as read, with its numbers and no photo, for its trip only", async () => {
+    await holdRead("t2", RESULT);
+    const [row] = await listQueue("t2");
+    expect(row).toMatchObject({ tripId: "t2", status: "ready", result: RESULT });
+    expect("blob" in row).toBe(false);
+    expect(await listQueue("t1")).toHaveLength(0);
+  });
+
+  it("isn't handed out to be read, nor counted against the cap", async () => {
+    for (let i = 0; i < QUEUE_CAP; i++) await holdRead("t1", RESULT);
+    expect(await claimNext("t1")).toBeNull();
+    expect((await enqueue("t1", photo())).ok).toBe(true);
+  });
+
+  it("goes with its trip", async () => {
+    await holdRead("t1", RESULT);
+    await clearQueue("t1");
+    expect(await listQueue("t1")).toHaveLength(0);
   });
 });
 
