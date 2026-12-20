@@ -175,7 +175,7 @@ export function TripCard({
     >
       {/* Gradient thumbnail derived from the first stop(s)' season. */}
       <div className="relative h-24 w-full" style={{ background: headerGradient }}>
-        <span className="absolute right-2 top-2 inline-flex items-center rounded-full bg-white/85 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur">
+        <span className="absolute right-2 top-2 inline-flex items-center rounded-full bg-white/85 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur dark:bg-black/60">
           {trip.stops.length} {trip.stops.length === 1 ? "stop" : "stops"}
         </span>
       </div>
