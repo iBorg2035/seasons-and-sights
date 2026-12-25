@@ -80,7 +80,8 @@ service worker), then **click** a trip — don't load its address: a click only
 fetches the page's data, which is how trips once went unsaved. Go offline and
 reload: the trip must open. Go back to `/trips` and click it again: same.
 Then repeat with a release in between (rebuild and load any page once before
-going offline): everything opened on the last release must still open.
+going offline): everything opened on the last release must still open, with its
+maps and styling.
 
 ## Pre-ship static audit
 

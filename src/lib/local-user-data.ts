@@ -206,11 +206,11 @@ export function clearTripData(tripId: string): void {
 }
 
 /**
- * Offline-cache entries that record where the traveler stood. The service
- * worker no longer stores these, but a browser that ran an older worker still
- * holds some, and a release's cache is kept until the one after next.
+ * Offline-cache entries that say where the traveler stood, or open a trip
+ * someone shared with them. The service worker no longer stores these, but a
+ * browser that ran an older worker may still hold some.
  */
-export const PRIVATE_CACHED_PATHS = ["/api/places"];
+export const PRIVATE_CACHED_PATHS = ["/api/places", "/trip"];
 
 /** The traveler's own trip pages, which the service worker saves so a trip
  *  opens offline. Their addresses say which trips were on this device. */

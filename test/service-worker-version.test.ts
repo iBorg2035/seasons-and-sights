@@ -45,7 +45,7 @@ describe("serving a document", () => {
   });
 
   it("still falls back to cache, which is the whole point of having one", () => {
-    expect(sw).toMatch(/\.catch\(\(\) => cached \|\| caches\.match\(req\)\)/);
+    expect(sw).toMatch(/\.catch\(\(\) => cached \|\| savedByOtherRelease\(req\)\)/);
   });
 });
 
@@ -64,6 +64,7 @@ function loadWorker(saved: Record<string, Response> = {}) {
     skipWaiting() {},
   };
   const caches = {
+    keys: async () => [],
     open: async () => ({
       match: async (req: { url: string }) => saved[req.url]?.clone(),
       put: async (req: { url: string }) => {

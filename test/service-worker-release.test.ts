@@ -33,6 +33,8 @@ function cacheStorage() {
         put: async (req: Req, res: Response) => {
           stores.get(name)?.set(urlOf(req), res);
         },
+        keys: async () => [...(stores.get(name)?.keys() ?? [])].map((url) => ({ url })),
+        delete: async (req: Req) => stores.get(name)?.delete(urlOf(req)) ?? false,
       };
     },
     keys: async () => [...stores.keys()],
@@ -52,6 +54,10 @@ const offline: Network = () => {
   throw new TypeError("Failed to fetch");
 };
 
+// Each reading later than the last, so two releases are never the same age.
+let clock = 0;
+const Clock = { now: () => ++clock };
+
 /** Installs release `version`'s worker, as the browser does after a deploy. */
 async function release(version: string, caches: ReturnType<typeof cacheStorage>) {
   const handlers: Record<string, (event: unknown) => void> = {};
@@ -64,8 +70,11 @@ async function release(version: string, caches: ReturnType<typeof cacheStorage>)
     skipWaiting() {},
     clients: { claim: async () => {} },
   };
-  new Function("self", "caches", "fetch", sw)(self, caches, async (req: Req) =>
-    network(typeof req === "string" ? ORIGIN + req : req.url)
+  new Function("self", "caches", "fetch", "Date", sw)(
+    self,
+    caches,
+    async (req: Req) => network(typeof req === "string" ? ORIGIN + req : req.url),
+    Clock
   );
   let activated: Promise<unknown> | undefined;
   handlers.activate({ waitUntil: (p: Promise<unknown>) => (activated = p) });
@@ -121,12 +130,69 @@ describe("offline after a release", () => {
     expect(await current.get("/trips/a", offline, "navigate")).toBe("new");
   });
 
-  it("keeps one release back, and no further", async () => {
+  it("keeps two releases back, and no further", async () => {
     const caches = cacheStorage();
-    await (await release("r1", caches)).get("/trips/a", serving("r1"), "navigate");
-    await (await release("r2", caches)).get("/trips/b", serving("r2"), "navigate");
-    await (await release("r3", caches)).get("/trips/c", serving("r3"), "navigate");
-    expect(await caches.keys()).toEqual(["ss-r2", "ss-r3"]);
+    for (const version of ["r1", "r2", "r3", "r4"]) await release(version, caches);
+    expect(await caches.keys()).toEqual(["ss-r2", "ss-r3", "ss-r4"]);
+  });
+
+  // The page load that brings a release in is saved by the outgoing worker,
+  // scripts included. A trip then opened by a click is saved by the new one,
+  // so its page and the scripts it needs are in different caches.
+  it("still has the scripts of a trip saved on the last release", async () => {
+    const caches = cacheStorage();
+    const a = await release("a", caches);
+    await a.get("/_next/static/chunks/b-shared.js", serving("b's code"));
+    const b = await release("b", caches);
+    await b.get("/trips/x", serving("b's page"), "navigate");
+    const c = await release("c", caches);
+    expect(await c.get("/trips/x", offline, "navigate")).toBe("b's page");
+    expect(await c.get("/_next/static/chunks/b-shared.js", offline)).toBe("b's code");
+  });
+
+  // The signal drops for the page and is back for its scripts, which the
+  // server no longer has.
+  it("runs the last release's page when the signal comes back halfway", async () => {
+    const caches = cacheStorage();
+    const old = await release("r1", caches);
+    await old.get("/trips/a", serving("r1 page"), "navigate");
+    await old.get("/_next/static/chunks/r1.js", serving("r1 code"));
+    const current = await release("r2", caches);
+    const gone: Network = () => new Response("not found", { status: 404 });
+    expect(await current.get("/trips/a", offline, "navigate")).toBe("r1 page");
+    expect(await current.get("/_next/static/chunks/r1.js", gone)).toBe("r1 code");
+  });
+
+  it("keeps a script still in use for as long as the releases that use it", async () => {
+    const caches = cacheStorage();
+    const path = "/_next/static/chunks/unchanged.js";
+    await (await release("r1", caches)).get(path, serving("code"));
+    for (const version of ["r2", "r3", "r4", "r5"]) {
+      expect(await (await release(version, caches)).get(path, offline)).toBe("code");
+    }
+  });
+
+  // Caches are listed by when they were made; after a rollback the one in use
+  // is an old one.
+  it("keeps the releases used last, not those made last", async () => {
+    const caches = cacheStorage();
+    for (const version of ["r1", "r2", "r3"]) await release(version, caches);
+    const rolledBack = await release("r1", caches);
+    await rolledBack.get("/trips/a", serving("opened since the rollback"), "navigate");
+    const next = await release("r4", caches);
+    expect(await caches.keys()).toEqual(["ss-r1", "ss-r3", "ss-r4"]);
+    expect(await next.get("/trips/a", offline, "navigate")).toBe("opened since the rollback");
+  });
+
+  // Workers before December 2026 saved these, and their cache is now kept.
+  it("clears location lookups and shared links out of the caches it keeps", async () => {
+    const caches = cacheStorage();
+    const old = await caches.open("ss-november");
+    for (const path of ["/trip/secret-token", "/api/places?lat=1&lng=2", "/trips/a", "/trips"]) {
+      await old.put(path, new Response("saved"));
+    }
+    await release("r1", caches);
+    expect((await old.keys()).map((r) => r.url)).toEqual([`${ORIGIN}/trips/a`, `${ORIGIN}/trips`]);
   });
 
   it("drops caches that aren't a release's", async () => {
@@ -134,7 +200,7 @@ describe("offline after a release", () => {
     await (await release("r1", caches)).get("/trips/a", serving("r1"), "navigate");
     await caches.open("something-else");
     await release("r2", caches);
-    expect(await caches.keys()).toEqual(["ss-r1"]);
+    expect(await caches.keys()).toEqual(["ss-r1", "ss-r2"]);
   });
 });
 

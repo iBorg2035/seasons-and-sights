@@ -179,7 +179,8 @@ describe("the offline cache at sign-out", () => {
   // the traveler's coordinates, and nothing removed them at sign-out.
   // Trip pages are saved so a trip opens offline; their addresses say which
   // trips were on the device. The last release's cache is kept too.
-  it("drops location lookups and trip pages from every release's cache, and nothing else", async () => {
+  // A shared link's address alone opens the trip.
+  it("drops location lookups, trip pages and shared links from every release's cache, and nothing else", async () => {
     const store = new Map<string, Map<string, Request>>();
     const fake = {
       keys: async () => [...store.keys()],
@@ -199,6 +200,7 @@ describe("the offline cache at sign-out", () => {
         "https://app.test/trips",
         "https://app.test/trips/t1",
         "https://app.test/trips/t1/journal",
+        "https://app.test/trip/shared-token",
       ]) {
         entries.set(url, new Request(url));
       }
