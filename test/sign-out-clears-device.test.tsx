@@ -177,7 +177,9 @@ describe("heldReceiptCount", () => {
 describe("the offline cache at sign-out", () => {
   // Regression: the service worker stored nearby lookups, whose URLs carry
   // the traveler's coordinates, and nothing removed them at sign-out.
-  it("drops cached location lookups and keeps everything else", async () => {
+  // Trip pages are saved so a trip opens offline; their addresses say which
+  // trips were on the device. The last release's cache is kept too.
+  it("drops location lookups and trip pages from every release's cache, and nothing else", async () => {
     const store = new Map<string, Map<string, Request>>();
     const fake = {
       keys: async () => [...store.keys()],
@@ -189,25 +191,31 @@ describe("the offline cache at sign-out", () => {
         };
       },
     };
-    const entries = new Map<string, Request>();
-    for (const url of [
-      "https://app.test/api/places?lat=13.756&lng=100.502&category=food&radius=800",
-      "https://app.test/api/climate?lat=-13.5&lng=-71.9",
-      "https://app.test/trips",
-    ]) {
-      entries.set(url, new Request(url));
+    for (const release of ["ss-build1", "ss-build2"]) {
+      const entries = new Map<string, Request>();
+      for (const url of [
+        "https://app.test/api/places?lat=13.756&lng=100.502&category=food&radius=800",
+        "https://app.test/api/climate?lat=-13.5&lng=-71.9",
+        "https://app.test/trips",
+        "https://app.test/trips/t1",
+        "https://app.test/trips/t1/journal",
+      ]) {
+        entries.set(url, new Request(url));
+      }
+      store.set(release, entries);
     }
-    store.set("ss-build1", entries);
     vi.stubGlobal("caches", fake);
     try {
       await clearLocalUserData();
     } finally {
       vi.unstubAllGlobals();
     }
-    expect([...entries.keys()]).toEqual([
-      "https://app.test/api/climate?lat=-13.5&lng=-71.9",
-      "https://app.test/trips",
-    ]);
+    for (const entries of store.values()) {
+      expect([...entries.keys()]).toEqual([
+        "https://app.test/api/climate?lat=-13.5&lng=-71.9",
+        "https://app.test/trips",
+      ]);
+    }
   });
 });
 

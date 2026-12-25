@@ -16,11 +16,16 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) =>
   event.waitUntil(
     (async () => {
-      // Drop caches from previous releases so they can't grow unbounded or
-      // shadow the current bundle.
-      const keys = await caches.keys();
+      // Keep the last release's cache, for when there's no network (see the
+      // fetch handler), and drop any older so they can't grow unbounded. The
+      // page that brought this worker in was loaded under the previous one, so
+      // that cache holds the only copy of it: deleting it too meant the first
+      // page opened after every release didn't open offline.
+      const older = (await caches.keys()).filter((k) => k !== CACHE);
+      // Caches are listed oldest first.
+      const previous = older.filter((k) => k.startsWith("ss-")).pop();
       await Promise.all(
-        keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))
+        older.filter((k) => k !== previous).map((k) => caches.delete(k))
       );
       await self.clients.claim();
     })()
@@ -40,6 +45,27 @@ const NEVER_CACHE = ["/api/places"];
 // only went into the cache for next time. Network first; the saved copy is
 // for when there is no network.
 const NETWORK_FIRST = ["/api/weather", "/api/fx"];
+
+// A trip's own pages. Next marks them no-store, as it does every page it
+// renders per request, but all they hold is the trip's id: the trip itself is
+// read from this device. Refusing to save them (as below, for anything marked
+// no-store) meant no trip ever opened offline. Not /trip/<token>, a shared
+// link: that address is all it takes to open someone's trip. Sign-out removes
+// what is saved here (see local-user-data.ts).
+const TRIP_PAGE = /^\/trips\/[^/]+(\/(days|journal))?$/;
+
+/**
+ * Saves a trip page opened by a click. That only fetches the page's data, never
+ * the page, so without this there would be nothing to show on a reload — or a
+ * click, which falls back to loading the page — once the signal is gone. One
+ * copy per release will do.
+ */
+async function saveTripPage(pathname) {
+  const cache = await caches.open(CACHE);
+  if (await cache.match(pathname)) return;
+  const res = await fetch(pathname);
+  if (res.ok) await cache.put(pathname, res);
+}
 
 function inPaths(pathname, paths) {
   return paths.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -61,18 +87,30 @@ self.addEventListener("fetch", (event) => {
   const liveData = inPaths(url.pathname, NETWORK_FIRST);
   const networkFirst = req.mode === "navigate" || liveData;
 
+  const tripPage = TRIP_PAGE.test(url.pathname);
+  // Without its query: ?add=<place> would add the place again when reopened.
+  const savedTripPage = tripPage && req.mode === "navigate" && !url.search;
+  // Next's own headers: a page's data, and not just a link being warmed up.
+  if (tripPage && req.headers.get("RSC") && !req.headers.get("Next-Router-Prefetch")) {
+    event.waitUntil(saveTripPage(url.pathname).catch(() => {}));
+  }
+
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE);
       const cached = await cache.match(req);
       const network = fetch(req)
         .then((res) => {
-          // A response that asks not to be stored isn't, offline or not.
-          const noStore = /no-store/i.test(res?.headers.get("cache-control") || "");
+          // A response that asks not to be stored isn't, offline or not —
+          // other than a trip's own page (see TRIP_PAGE).
+          const noStore =
+            !savedTripPage && /no-store/i.test(res?.headers.get("cache-control") || "");
           if (res && res.ok && !noStore) cache.put(req, res.clone());
           return res;
         })
-        .catch(() => cached);
+        // No network: this release's copy, or else the last one's. Only here —
+        // with a network, the last release must never shadow this one.
+        .catch(() => cached || caches.match(req));
       if (networkFirst) {
         const res = await network;
         // An upstream hiccup (a 502, a rate limit) mustn't hide yesterday's

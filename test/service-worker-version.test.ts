@@ -45,7 +45,7 @@ describe("serving a document", () => {
   });
 
   it("still falls back to cache, which is the whole point of having one", () => {
-    expect(sw).toMatch(/\.catch\(\(\) => cached\)/);
+    expect(sw).toMatch(/\.catch\(\(\) => cached \|\| caches\.match\(req\)\)/);
   });
 });
 

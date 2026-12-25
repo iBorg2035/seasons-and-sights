@@ -208,9 +208,13 @@ export function clearTripData(tripId: string): void {
 /**
  * Offline-cache entries that record where the traveler stood. The service
  * worker no longer stores these, but a browser that ran an older worker still
- * holds some — and the cache is only replaced on the next release.
+ * holds some, and a release's cache is kept until the one after next.
  */
 export const PRIVATE_CACHED_PATHS = ["/api/places"];
+
+/** The traveler's own trip pages, which the service worker saves so a trip
+ *  opens offline. Their addresses say which trips were on this device. */
+const SAVED_TRIP_PAGES = "/trips/";
 
 async function purgePrivateCacheEntries(): Promise<void> {
   if (typeof caches === "undefined") return;
@@ -218,7 +222,10 @@ async function purgePrivateCacheEntries(): Promise<void> {
     const cache = await caches.open(name);
     for (const req of await cache.keys()) {
       const { pathname } = new URL(req.url);
-      if (PRIVATE_CACHED_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+      if (
+        pathname.startsWith(SAVED_TRIP_PAGES) ||
+        PRIVATE_CACHED_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+      ) {
         await cache.delete(req);
       }
     }

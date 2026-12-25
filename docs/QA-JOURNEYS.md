@@ -74,6 +74,14 @@ each fails in a different place:
 With no `GOOGLE_PLACES_API_KEY` set, the section must say it isn't configured
 and must not issue any upstream call.
 
+### 9. No signal
+On a production build, load `/trips` twice (the first load installs the
+service worker), then **click** a trip — don't load its address: a click only
+fetches the page's data, which is how trips once went unsaved. Go offline and
+reload: the trip must open. Go back to `/trips` and click it again: same.
+Then repeat with a release in between (rebuild and load any page once before
+going offline): everything opened on the last release must still open.
+
 ## Pre-ship static audit
 
 - **Storage scoping:** grep every `localStorage` key. Any key holding
