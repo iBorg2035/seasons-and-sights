@@ -142,6 +142,20 @@ describe("live weather", () => {
   });
 });
 
+describe("the assistant, with the weather service down", () => {
+  it("is told how old the forecast is, without the days that are over", async () => {
+    upstream({ saved: ok(forecast(23, 19)), live: busy });
+    const answer = await getLiveWeatherForRegion("peru-cusco");
+    expect(answer).toMatchObject({ current: { temperature: 19 }, daily: [] });
+    expect(answer).toHaveProperty("note", expect.stringMatching(/from Dec 24, 5:50\sPM, local time there/));
+  });
+
+  it("isn't told anything's wrong with a recent one", async () => {
+    upstream({ saved: ok(forecast(0.5, 20)) });
+    expect(await getLiveWeatherForRegion("peru-cusco")).not.toHaveProperty("note");
+  });
+});
+
 describe("climate averages", () => {
   it("are kept for a month, and shown while a new copy is fetched", async () => {
     upstream({ saved: ok(archive()) });

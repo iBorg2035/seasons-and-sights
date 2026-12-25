@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { WeatherSnapshot } from "@/lib/weather";
-import { ageOf, describeWeather } from "@/lib/weather";
+import type { DatedWeather, WeatherSnapshot } from "@/lib/weather";
+import { datedIfOld, describeWeather } from "@/lib/weather";
 import { MONTH_NAMES } from "@/lib/season";
 
 function dayLabel(iso: string): string {
@@ -39,40 +39,8 @@ function localTimeNow(timezone: string): string | null {
   }
 }
 
-/** What the card shows: `from` says when, if it's too old to call "right now". */
-type Shown = WeatherSnapshot & { from: string | null };
-
-/**
- * An old forecast says when it's from, and leaves out the days that are over.
- * It's old if this device has no signal and saved it earlier, or the weather
- * service is down. Two hours, so that a device whose clock is a little off
- * doesn't call a new one old.
- *
- * Uses the place's offset, not its time zone's name: a browser that doesn't know
- * the name throws, which would take the page down.
- */
-function datedIfOld(weather: WeatherSnapshot): Shown {
-  const { measuredAt, utcOffsetSeconds: offset, daily } = weather;
-  if (!measuredAt || offset == null || ageOf(measuredAt) < 2 * 60 * 60 * 1000) {
-    return { ...weather, from: null };
-  }
-  const there = (time: number) => new Date(time + offset * 1000);
-  const today = there(Date.now()).toISOString().slice(0, 10);
-  return {
-    ...weather,
-    daily: daily.filter((d) => d.date >= today),
-    from: there(Date.parse(measuredAt)).toLocaleString("en-US", {
-      timeZone: "UTC",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    }),
-  };
-}
-
 export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
-  const [data, setData] = useState<Shown | null>(null);
+  const [data, setData] = useState<DatedWeather | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
