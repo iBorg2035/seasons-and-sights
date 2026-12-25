@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import { fetchWeather } from "@/lib/weather";
 
-// Cache responses for an hour; live weather is an enhancement, not core data.
-export const revalidate = 3600;
+/**
+ * Vercel keeps an answer for half an hour, then asks again. No
+ * stale-while-revalidate: it would show one visitor the expired forecast, and
+ * the page calls this "right now". Only for a real answer, not an error.
+ */
+const KEEP = "public, s-maxage=1800";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -32,7 +36,7 @@ export async function GET(request: Request) {
 
   try {
     const weather = await fetchWeather(lat, lng);
-    return NextResponse.json(weather);
+    return NextResponse.json(weather, { headers: { "cache-control": KEEP } });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "weather fetch failed" },

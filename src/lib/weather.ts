@@ -57,7 +57,10 @@ export async function fetchWeather(
   url.searchParams.set("forecast_days", "5");
   url.searchParams.set("timezone", "auto");
 
-  const res = await fetch(url, { next: { revalidate: 3600 } });
+  // Never a copy kept by Next. Once one expires, Next still hands it out one
+  // more time while it fetches the next, so the first person to open a place in
+  // a week was shown last week's weather. /api/weather does the keeping.
+  const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) {
     throw new Error(`Open-Meteo responded ${res.status}`);
   }
