@@ -371,17 +371,6 @@ function range(n: number): number[] {
   return Array.from({ length: n }, (_, i) => i);
 }
 
-/** All permutations of `items`, identity first (so ties favour input order). */
-function permutations(items: number[]): number[][] {
-  if (items.length <= 1) return [items];
-  const result: number[][] = [];
-  for (let i = 0; i < items.length; i++) {
-    const rest = [...items.slice(0, i), ...items.slice(i + 1)];
-    for (const tail of permutations(rest)) result.push([items[i], ...tail]);
-  }
-  return result;
-}
-
 /**
  * Sequence stops — each with its own duration — into back-to-back stays from
  * `startMonth`, ordered so every stop lands in the best season possible. Since
@@ -398,53 +387,88 @@ export function planItinerary<R extends ClimateRegion>(
   // A notional year to walk dates in. Only the month numbers escape (via
   // monthsInRange), so which year it is never shows up in the result — but
   // walking real dates is what lets a stay be shorter than a month.
-  const anchor = new Date(2001, startMonth - 1, 1);
+  const anchor = new Date(2001, startMonth - 1, 1).getTime();
 
-  const buildLegs = (
-    order: number[]
-  ): { legs: ItineraryLeg<R>[]; total: number } => {
-    const legs: ItineraryLeg<R>[] = [];
-    let cursor = anchor;
-    let total = 0;
-    for (let pos = 0; pos < order.length; pos++) {
-      const stop = stops[order[pos]];
-      const end = advanceByMonths(cursor, stop.durationMonths);
-      const months = monthsInRange(cursor, end);
-      const fit = fitOverMonths(stop.region, months);
-      legs.push({
-        region: stop.region,
-        position: pos,
-        months,
-        fit,
-        // Only sub-month stays carry an explicit day count, so a whole-month
-        // trip keeps exactly the shape it always had. Lengths and costs come
-        // from durationMonths via legDays either way — never months.length,
-        // which counts the months a stay touches, not how long it lasts.
-        ...(Number.isInteger(stop.durationMonths)
-          ? {}
-          : { days: Math.round(stop.durationMonths * DAYS_PER_MONTH) }),
-        durationMonths: stop.durationMonths,
-      });
-      total += fit;
-      cursor = end;
+  // What stop `i` is like if you arrive on a given day. Worked out once per
+  // arrival day and stop: the orders tried below share nearly all of them, and
+  // redoing the date arithmetic for each froze the trip page for seconds.
+  const stays = new Map<number, { months: number[]; fit: number; end: number }[]>();
+  const stayFrom = (arrive: number, i: number) => {
+    let row = stays.get(arrive);
+    if (!row) stays.set(arrive, (row = []));
+    if (!row[i]) {
+      const start = new Date(arrive);
+      const end = advanceByMonths(start, stops[i].durationMonths);
+      const months = monthsInRange(start, end);
+      row[i] = { months, fit: fitOverMonths(stops[i].region, months), end: end.getTime() };
     }
-    return { legs, total };
+    return row[i];
   };
 
-  if (n <= 8) {
-    let best: ItineraryLeg<R>[] = [];
-    let bestTotal = -Infinity;
-    for (const order of permutations(range(n))) {
-      const { legs, total } = buildLegs(order);
+  const order = n <= 8 ? bestOrder(n, anchor, stayFrom) : greedyOrder(n, anchor, stayFrom);
+
+  let cursor = anchor;
+  return order.map((i, position) => {
+    const { region, durationMonths } = stops[i];
+    const { months, fit, end } = stayFrom(cursor, i);
+    cursor = end;
+    return {
+      region,
+      position,
+      months,
+      fit,
+      // Only sub-month stays carry an explicit day count, so a whole-month
+      // trip keeps exactly the shape it always had. Lengths and costs come
+      // from durationMonths via legDays either way — never months.length,
+      // which counts the months a stay touches, not how long it lasts.
+      ...(Number.isInteger(durationMonths)
+        ? {}
+        : { days: Math.round(durationMonths * DAYS_PER_MONTH) }),
+      durationMonths,
+    };
+  });
+}
+
+/** Stop `i`'s season fit when arriving at `arrive`, and when it ends (epoch ms). */
+type StayFrom = (arrive: number, i: number) => { fit: number; end: number };
+
+/**
+ * The order of `n` stops with the best total fit, by trying every one.
+ *
+ * Builds orders a stop at a time, so those that begin alike share that part.
+ * Lower-numbered stops are tried first and only a strictly better total wins,
+ * so ties favour the order the stops were given in.
+ */
+function bestOrder(n: number, anchor: number, stayFrom: StayFrom): number[] {
+  let best: number[] = [];
+  let bestTotal = -Infinity;
+  const order: number[] = [];
+  const used = new Array<boolean>(n).fill(false);
+
+  const extend = (cursor: number, total: number) => {
+    if (order.length === n) {
       if (total > bestTotal) {
         bestTotal = total;
-        best = legs;
+        best = [...order];
       }
+      return;
     }
-    return best;
-  }
+    for (let i = 0; i < n; i++) {
+      if (used[i]) continue;
+      const { fit, end } = stayFrom(cursor, i);
+      used[i] = true;
+      order.push(i);
+      extend(end, total + fit);
+      order.pop();
+      used[i] = false;
+    }
+  };
+  extend(anchor, 0);
+  return best;
+}
 
-  // Greedy fallback for large selections: at each step, go where it's best next.
+/** For too many stops to try every order: at each step, go where it's best next. */
+function greedyOrder(n: number, anchor: number, stayFrom: StayFrom): number[] {
   const remaining = range(n);
   const order: number[] = [];
   let cursor = anchor;
@@ -452,11 +476,7 @@ export function planItinerary<R extends ClimateRegion>(
     let pick = 0;
     let pickFit = -Infinity;
     for (let j = 0; j < remaining.length; j++) {
-      const stop = stops[remaining[j]];
-      const fit = fitOverMonths(
-        stop.region,
-        monthsInRange(cursor, advanceByMonths(cursor, stop.durationMonths))
-      );
+      const { fit } = stayFrom(cursor, remaining[j]);
       if (fit > pickFit) {
         pickFit = fit;
         pick = j;
@@ -464,9 +484,9 @@ export function planItinerary<R extends ClimateRegion>(
     }
     const chosen = remaining.splice(pick, 1)[0];
     order.push(chosen);
-    cursor = advanceByMonths(cursor, stops[chosen].durationMonths);
+    cursor = stayFrom(cursor, chosen).end;
   }
-  return buildLegs(order).legs;
+  return order;
 }
 
 /**
