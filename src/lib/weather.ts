@@ -18,6 +18,8 @@ export interface WeatherSnapshot {
   sunset: string | null;
   /** IANA zone, e.g. "Asia/Bangkok" — from Open-Meteo's timezone=auto. Null if the upstream response omitted it. */
   timezone: string | null;
+  /** When this was measured (ISO, UTC). Null if the upstream response omitted it. */
+  measuredAt: string | null;
 }
 
 interface OpenMeteoResponse {
@@ -49,10 +51,18 @@ const USABLE = 3 * 60 * MINUTE;
 /** Past this, a request has stalled rather than being slow. */
 const TIMEOUT = 8_000;
 
-/** How long ago a forecast was measured, in ms. Infinity if it doesn't say. */
-function ageOf({ current, utc_offset_seconds: offset }: OpenMeteoResponse): number {
-  if (!current?.time || offset === undefined) return Infinity;
-  return Date.now() - (Date.parse(`${current.time}Z`) - offset * 1000);
+function measuredAt({ current, utc_offset_seconds: offset }: OpenMeteoResponse) {
+  if (!current?.time || offset === undefined) return null;
+  return new Date(Date.parse(`${current.time}Z`) - offset * 1000).toISOString();
+}
+
+/** How long ago that was, in ms. Infinity if it isn't known. */
+const ageOf = (measured: string | null) =>
+  measured ? Date.now() - Date.parse(measured) : Infinity;
+
+/** How much longer a forecast can be called "right now", in ms; 0 if it can't. */
+export function freshFor(weather: WeatherSnapshot): number {
+  return Math.max(0, FRESH - ageOf(weather.measuredAt));
 }
 
 async function askForecast(url: URL, keep: RequestInit): Promise<OpenMeteoResponse> {
@@ -86,11 +96,12 @@ export async function fetchWeather(
   // one more time while it fetches the next, so the first person to open a place
   // in a week was shown last week's weather. Hence the check on its age.
   let data = await askForecast(url, { next: { revalidate: 30 * 60 } });
-  if (ageOf(data) > FRESH) {
+  const age = ageOf(measuredAt(data));
+  if (age > FRESH) {
     try {
       data = await askForecast(url, { cache: "no-store" });
     } catch (err) {
-      if (ageOf(data) > USABLE) throw err;
+      if (age > USABLE) throw err;
     }
   }
 
@@ -112,6 +123,7 @@ export async function fetchWeather(
     sunrise: data.daily?.sunrise?.[0] ?? null,
     sunset: data.daily?.sunset?.[0] ?? null,
     timezone: data.timezone ?? null,
+    measuredAt: measuredAt(data),
   };
 }
 
@@ -148,44 +160,59 @@ export async function fetchClimateNormals(
   url.searchParams.set("daily", "temperature_2m_mean,precipitation_sum");
   url.searchParams.set("timezone", "auto");
 
-  // Historical data never changes — cache for 30 days.
-  const res = await fetch(url, { next: { revalidate: 60 * 60 * 24 * 30 } });
-  if (!res.ok) throw new Error(`Open-Meteo archive responded ${res.status}`);
-  const data: ArchiveResponse = await res.json();
-  const daily = data.daily;
-  if (!daily) throw new Error("no archive data");
+  const ask = async (keep: RequestInit) => {
+    const res = await fetch(url, keep);
+    if (!res.ok) throw new Error(`Open-Meteo archive responded ${res.status}`);
+    return monthlyNormals(await res.json());
+  };
+  // Historical data never changes — cache for 30 days. If what was kept turns
+  // out to be incomplete, ask again rather than fail for the rest of the month.
+  const normals =
+    (await ask({ next: { revalidate: 60 * 60 * 24 * 30 } })) ??
+    (await ask({ cache: "no-store" }));
+  if (!normals) throw new Error("incomplete archive data");
+  return normals;
+}
+
+/**
+ * Null unless every month has both a temperature and rainfall: a month with no
+ * rainfall data would read as a dry one.
+ */
+function monthlyNormals({ daily }: ArchiveResponse): MonthlyNormal[] | null {
+  if (!daily) return null;
 
   const tempSum = Array(13).fill(0);
   const tempCount = Array(13).fill(0);
   const precipSum = Array(13).fill(0);
-  const years = new Set<string>();
+  // The years each month has rainfall for.
+  const precipYears = Array.from({ length: 13 }, () => new Set<string>());
 
   daily.time.forEach((t, i) => {
     const month = Number(t.slice(5, 7));
-    years.add(t.slice(0, 4));
     const temp = daily.temperature_2m_mean[i];
     const precip = daily.precipitation_sum[i];
     if (temp != null) {
       tempSum[month] += temp;
       tempCount[month] += 1;
     }
-    if (precip != null) precipSum[month] += precip;
+    if (precip != null) {
+      precipSum[month] += precip;
+      precipYears[month].add(t.slice(0, 4));
+    }
   });
 
-  // The answer is kept for a month, so a partial one mustn't pass for real.
-  if (tempCount.slice(1).some((days) => days === 0)) {
-    throw new Error("incomplete archive data");
-  }
-
-  const numYears = years.size || 1;
-  return Array.from({ length: 12 }, (_, k) => {
+  const normals = Array.from({ length: 12 }, (_, k) => {
     const month = k + 1;
     return {
       month,
-      avgTempC: tempCount[month] ? tempSum[month] / tempCount[month] : NaN,
-      avgPrecipMm: precipSum[month] / numYears,
+      avgTempC: tempSum[month] / tempCount[month],
+      avgPrecipMm: precipSum[month] / precipYears[month].size,
     };
   });
+  const complete = normals.every(
+    (n) => Number.isFinite(n.avgTempC) && Number.isFinite(n.avgPrecipMm)
+  );
+  return complete ? normals : null;
 }
 
 /** WMO weather code → short label + emoji, enough for a compact readout. */

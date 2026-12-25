@@ -30,8 +30,9 @@ const forecast = (hoursAgo: number, temperature: number) => {
   };
 };
 const months = Array.from({ length: 12 }, (_, i) => `2019-${String(i + 1).padStart(2, "0")}-01`);
-const archive = (temps: (number | null)[] = months.map(() => 12), time = months) => ({
-  daily: { time, temperature_2m_mean: temps, precipitation_sum: time.map(() => 3) },
+type Values = (number | null)[];
+const archive = (time = months, temps: Values = time.map(() => 12), rain: Values = time.map(() => 3)) => ({
+  daily: { time, temperature_2m_mean: temps, precipitation_sum: rain },
 });
 
 type Init = RequestInit & { next?: { revalidate?: number } };
@@ -93,7 +94,10 @@ describe("live weather", () => {
 
   it("falls back to a copy a few hours old when the service fails", async () => {
     upstream({ saved: ok(forecast(2.5, 19)), live: busy });
-    expect(await temperature(await ask(weather))).toBe(19);
+    const res = await ask(weather);
+    // Kept, it would still be shown once the service is back.
+    expect(kept(res)).toBeNull();
+    expect(await temperature(res)).toBe(19);
   });
 
   it("says so, rather than show an older one", async () => {
@@ -109,9 +113,12 @@ describe("live weather", () => {
     expect(limit.mock.calls).toEqual([[8000], [8000]]);
   });
 
-  it("is kept by Vercel, but never once expired", async () => {
-    upstream({ saved: ok(forecast(0, 21)) });
-    expect(kept(await ask(weather))).toEqual({ public: true, "s-maxage": 1800 });
+  it.each([
+    ["half an hour when it's new", 0, 1800],
+    ["until it's an hour old otherwise", 0.75, 900],
+  ])("is kept by Vercel for %s, and not shown after", async (_, hoursAgo, seconds) => {
+    upstream({ saved: ok(forecast(hoursAgo, 21)) });
+    expect(kept(await ask(weather))).toEqual({ public: true, "s-maxage": seconds });
   });
 
   it("is the same for the assistant, which shares the saved copy", async () => {
@@ -140,15 +147,34 @@ describe("climate averages", () => {
     });
   });
 
-  it.each([
-    ["is empty", archive([], [])],
-    ["has no temperatures", archive(months.map(() => null))],
-    ["is missing a month", archive(months.slice(1).map(() => 12), months.slice(1))],
-  ])("aren't made up, or kept, when the answer %s", async (_, answer) => {
-    upstream({ saved: ok(answer) });
-    const res = await ask(climate);
-    expect(res.status).toBe(502);
-    expect(kept(res)).toBeNull();
+  describe.each([
+    ["is empty", archive([])],
+    ["has no temperatures", archive(months, months.map(() => null))],
+    ["has no rainfall for a month", archive(months, undefined, months.map((_, i) => (i === 6 ? null : 3)))],
+    ["is missing a month", archive(months.slice(1))],
+  ])("when the answer %s", (_, partial) => {
+    it("aren't made up, or kept", async () => {
+      upstream({ saved: ok(partial), live: ok(partial) });
+      const res = await ask(climate);
+      expect(res.status).toBe(502);
+      expect(kept(res)).toBeNull();
+    });
+
+    it("are asked for again, since Next keeps that answer for a month", async () => {
+      const { asked } = upstream({ saved: ok(partial), live: ok(archive()) });
+      const res = await ask(climate);
+      expect(res.status).toBe(200);
+      expect(asked).toEqual(["saved", "live"]);
+    });
+  });
+
+  it("leave out a year with no rainfall data, rather than count it as dry", async () => {
+    const next = months.map((day) => day.replace("2019", "2020"));
+    upstream({
+      saved: ok(archive([...months, ...next], undefined, [...months.map(() => 8), ...next.map(() => null)])),
+    });
+    const { normals } = await (await ask(climate)).json();
+    expect(normals.map((n: { avgPrecipMm: number }) => n.avgPrecipMm)).toEqual(months.map(() => 8));
   });
 });
 

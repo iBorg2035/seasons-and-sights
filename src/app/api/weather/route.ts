@@ -1,12 +1,16 @@
 import { NextResponse } from "next/server";
-import { fetchWeather } from "@/lib/weather";
+import { fetchWeather, freshFor } from "@/lib/weather";
 
 /**
- * Lets Vercel answer without running this for half an hour. No
- * stale-while-revalidate: it would show one visitor the expired forecast, and
- * the page calls this "right now". Only for a real answer, not an error.
+ * Lets Vercel answer without running this for up to half an hour, and never past
+ * the point where the forecast is too old to call "right now". So an old one
+ * shown because the service is down isn't kept at all, and there's no
+ * stale-while-revalidate, which would show one visitor the expired forecast.
  */
-const KEEP = "public, s-maxage=1800";
+function keep(seconds: number): HeadersInit | undefined {
+  if (seconds < 1) return undefined;
+  return { "cache-control": `public, s-maxage=${Math.min(1800, Math.floor(seconds))}` };
+}
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -36,7 +40,7 @@ export async function GET(request: Request) {
 
   try {
     const weather = await fetchWeather(lat, lng);
-    return NextResponse.json(weather, { headers: { "cache-control": KEEP } });
+    return NextResponse.json(weather, { headers: keep(freshFor(weather) / 1000) });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "weather fetch failed" },
