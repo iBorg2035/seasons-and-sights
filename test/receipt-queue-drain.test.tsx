@@ -166,6 +166,33 @@ describe("working through held receipts", () => {
   });
 });
 
+describe("when the page has gone before a read comes back", () => {
+  // Regression: the hook updated its state anyway. Harmless in a browser, but
+  // React looks at `window` to do it, so a read still out when the last test
+  // here ended failed the whole run, now and then: every test passed, plus one
+  // "window is not defined". Taking `window` away is what the end of a run does.
+  it("keeps the result, and leaves the page alone", async () => {
+    await enqueue("t1", photo());
+    let finishRead!: () => void;
+    extractMock.mockReturnValue(new Promise((r) => (finishRead = () => r(OK))));
+    const errors: unknown[] = [];
+    const onError = (e: unknown) => errors.push(e);
+    process.on("unhandledRejection", onError);
+    try {
+      const { unmount } = renderHook(() => useReceiptQueue("t1"));
+      await waitFor(() => expect(extractMock).toHaveBeenCalled());
+      unmount();
+      vi.stubGlobal("window", undefined);
+      finishRead();
+      await vi.waitFor(async () => expect((await listQueue("t1"))[0].status).toBe("ready"));
+      await new Promise((r) => setTimeout(r, 50)); // what the hook does after that
+    } finally {
+      process.off("unhandledRejection", onError);
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("keeping a receipt already read", () => {
   it("shows it with the ones the queue has read, and says it kept it", async () => {
     const { result } = renderHook(() => useReceiptQueue("t1"));

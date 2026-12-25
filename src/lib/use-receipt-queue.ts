@@ -35,9 +35,20 @@ export function useReceiptQueue(
   const hintRef = useRef(opts.hintCurrency);
   hintRef.current = opts.hintCurrency;
 
+  // Leaving the page doesn't stop a drain — what it has started reading still
+  // gets kept — but there's no list left to show it in.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
   const refresh = useCallback(async () => {
     if (!isQueueAvailable()) return;
-    setItems(await listQueue(tripId));
+    const rows = await listQueue(tripId);
+    if (alive.current) setItems(rows);
   }, [tripId]);
 
   const drain = useCallback(async () => {
