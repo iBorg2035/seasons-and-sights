@@ -7,7 +7,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NearbySection } from "@/components/NearbySection";
 import { nearbyCacheKey, readNearbyCache } from "@/lib/nearby-cache";
 import type { SavedTripLite } from "@/lib/saved-trips";
@@ -67,6 +67,9 @@ function mockFetchFor(regionOrder: string[]) {
   });
 }
 
+/** Nothing is searched until it's asked for. */
+const search = () => fireEvent.click(screen.getByRole("button", { name: /^Search for/ }));
+
 describe("Nearby isolation across trips", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -83,11 +86,14 @@ describe("Nearby isolation across trips", () => {
     );
 
     const a = render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
+    search();
     await screen.findByText(PLACES["vietnam-hoian"]);
 
     // Switch to a trip in a different country.
     a.unmount();
     render(<NearbySection today={new Date()} trip={trip("trip-b", "thailand-bangkok")} />);
+    expect(screen.queryByText(PLACES["vietnam-hoian"])).toBeNull();
+    search();
 
     await screen.findByText(PLACES["thailand-bangkok"]);
     expect(screen.queryByText(PLACES["vietnam-hoian"])).toBeNull();
@@ -107,9 +113,11 @@ describe("Nearby isolation across trips", () => {
     );
 
     render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
+    search();
     await screen.findByText(PLACES["vietnam-hoian"]);
     cleanup();
     render(<NearbySection today={new Date()} trip={trip("trip-b", "thailand-bangkok")} />);
+    search();
     await screen.findByText(PLACES["thailand-bangkok"]);
 
     const keys = Object.keys(localStorage).filter((k) =>
@@ -124,6 +132,7 @@ describe("Nearby isolation across trips", () => {
     vi.stubGlobal("fetch", fetchSpy);
 
     render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
+    search();
     await screen.findByText(PLACES["vietnam-hoian"]);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
@@ -136,9 +145,10 @@ describe("Nearby isolation across trips", () => {
   it("falls back to the last saved results for that spot when offline", async () => {
     vi.stubGlobal("fetch", mockFetchFor(["vietnam-hoian"]));
     render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
+    search();
     await screen.findByText(PLACES["vietnam-hoian"]);
 
-    // Age the cache past the fresh window so the next mount tries the network.
+    // Age the cache past the fresh window, so asking again tries the network.
     const key = Object.keys(localStorage).find((k) =>
       k.startsWith("seasons-nearby:")
     )!;
@@ -157,6 +167,7 @@ describe("Nearby isolation across trips", () => {
     );
     render(<NearbySection today={new Date()} trip={trip("trip-a", "vietnam-hoian")} />);
 
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
     await screen.findByText(PLACES["vietnam-hoian"]);
     // Stale results shown as if current would be worse than none — the label
     // is the whole point of the fallback.

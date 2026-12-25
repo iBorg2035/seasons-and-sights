@@ -49,6 +49,9 @@ function slowNetwork() {
   return { fetch, calls };
 }
 
+/** Nothing is searched until it's asked for. */
+const search = () => fireEvent.click(screen.getByRole("button", { name: /^Search for/ }));
+
 beforeEach(() => localStorage.clear());
 afterEach(() => {
   cleanup();
@@ -60,6 +63,7 @@ describe("switching category while a lookup is out", () => {
     const net = slowNetwork();
     vi.stubGlobal("fetch", net.fetch);
     render(<NearbySection today={new Date()} trip={trip} />);
+    search();
     await waitFor(() => expect(net.calls).toHaveLength(1));
     expect(net.calls[0].url).toContain("category=coffee");
 
@@ -79,6 +83,7 @@ describe("switching category while a lookup is out", () => {
     const net = slowNetwork();
     vi.stubGlobal("fetch", net.fetch);
     render(<NearbySection today={new Date()} trip={trip} />);
+    search();
     await waitFor(() => expect(net.calls).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: /Food/ }));
     await waitFor(() => expect(net.calls).toHaveLength(2));
@@ -99,6 +104,7 @@ describe("two refreshes in a row", () => {
     const net = slowNetwork();
     vi.stubGlobal("fetch", net.fetch);
     render(<NearbySection today={new Date()} trip={trip} />);
+    search();
     await waitFor(() => expect(net.calls).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
     await waitFor(() => expect(net.calls).toHaveLength(2));

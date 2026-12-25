@@ -47,9 +47,22 @@ function formatAge(ts: number): string {
 interface Loaded {
   places: NearbyPlace[];
   ts: number;
-  /** True when these came from storage and nothing newer could be fetched. */
-  stale: boolean;
+  /** Set when these are old: "saved" ones nobody has asked to update yet, or
+   *  "offline" ones shown because nothing newer could be fetched. */
+  old: "saved" | "offline" | null;
 }
+
+/**
+ * What a load may do. Every search is billed, so only something the traveler
+ * did to ask for one gets past "saved".
+ */
+type LoadMode =
+  /** Show what this device has for the spot, however old; never search. */
+  | "saved"
+  /** Search unless there are results from the last day. */
+  | "search"
+  /** Search regardless. */
+  | "refresh";
 
 /**
  * "What's good right here" — the on-the-ground half of the app.
@@ -61,6 +74,10 @@ interface Loaded {
  * last results for that spot are kept in localStorage and shown, labelled, as
  * stale). A blank section on a bad connection would make it useless exactly
  * when it is needed.
+ *
+ * It never searches unasked. It used to as the page loaded, so opening a trip
+ * — or moving a stop, which moves the point searched around — was a billed
+ * search for a section most visits never scroll to.
  */
 export function NearbySection({
   trip,
@@ -71,12 +88,19 @@ export function NearbySection({
    *  around when there's no location. */
   today: Date;
 }) {
-  const [category, setCategory] = useState<NearbyCategory>("coffee");
-  const [radiusM, setRadiusM] = useState<number>(RADII[0].m);
+  const [query, setQuery] = useState<{
+    category: NearbyCategory;
+    radiusM: number;
+    /** The spot the traveler last asked about, as in `here`. Not a yes/no: if
+     *  the trip's stops change, the new spot hasn't been asked about. */
+    askedAt: string | null;
+  }>({ category: "coffee", radiusM: RADII[0].m, askedAt: null });
+  const { category, radiusM } = query;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [status, setStatus] = useState<"idle" | "loading" | "error" | "off">(
-    "idle"
-  );
+  // "ask": nothing saved for this spot, and no search asked for yet.
+  const [status, setStatus] = useState<
+    "idle" | "ask" | "loading" | "error" | "off"
+  >("idle");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const geo = useGeolocation();
@@ -94,6 +118,13 @@ export function NearbySection({
 
   const lat = origin?.lat;
   const lng = origin?.lng;
+  const here = `${lat},${lng}`;
+  // What changing the search may do on its own. A location only ever comes
+  // from pressing "Use my location", so having one is having asked.
+  const onChange: LoadMode =
+    origin?.source === "gps" || query.askedAt === here ? "search" : "saved";
+  const ask = (change: { category?: NearbyCategory; radiusM?: number } = {}) =>
+    setQuery((q) => ({ ...q, ...change, askedAt: here }));
 
   // Each load takes a number; only the latest may touch the results. Switching
   // category, radius or place while a slow request was out let the older
@@ -101,7 +132,7 @@ export function NearbySection({
   const latestLoad = useRef(0);
 
   const load = useCallback(
-    async (force: boolean) => {
+    async (mode: LoadMode) => {
       // Taken first, so even a load with nowhere to search supersedes one
       // still out for a place that's gone.
       const ticket = ++latestLoad.current;
@@ -113,9 +144,14 @@ export function NearbySection({
 
       // A fresh local hit answers without a network round trip *or* a billed
       // API call. Only an explicit refresh looks past it.
-      if (!force && cached && Date.now() - cached.ts < STALE_AFTER) {
-        setLoaded({ places: cached.places, ts: cached.ts, stale: false });
+      const fresh = cached != null && Date.now() - cached.ts < STALE_AFTER;
+      if (cached && (mode === "saved" || (mode === "search" && fresh))) {
+        setLoaded({ places: cached.places, ts: cached.ts, old: fresh ? null : "saved" });
         setStatus("idle");
+        return;
+      }
+      if (mode === "saved") {
+        setStatus("ask");
         return;
       }
 
@@ -150,7 +186,7 @@ export function NearbySection({
 
         const ts = Date.now();
         const places = data.places ?? [];
-        setLoaded({ places, ts, stale: false });
+        setLoaded({ places, ts, old: null });
         setStatus("idle");
         writeNearbyCache(key, {
           places,
@@ -163,7 +199,7 @@ export function NearbySection({
         // Offline or upstream down. Anything previously seen for this exact
         // spot beats an error message, as long as we say how old it is.
         if (cached) {
-          setLoaded({ places: cached.places, ts: cached.ts, stale: true });
+          setLoaded({ places: cached.places, ts: cached.ts, old: "offline" });
           setStatus("idle");
         } else {
           setLoaded(null);
@@ -180,11 +216,12 @@ export function NearbySection({
   // Re-runs whenever the point, category or radius changes — which is also
   // what clears results when the trip switches underneath this component
   // (Next reuses it across /trips/[id] navigations, so stale places from the
-  // previous trip would otherwise sit there looking current).
+  // previous trip would otherwise sit there looking current). `query` is a new
+  // object on every tap, so tapping the category already picked counts too.
   useEffect(() => {
     setLoaded(null);
-    void load(false);
-  }, [load]);
+    void load(onChange);
+  }, [load, query, onChange]);
 
   if (!origin) {
     return (
@@ -208,7 +245,7 @@ export function NearbySection({
               key={c}
               type="button"
               aria-pressed={active}
-              onClick={() => setCategory(c)}
+              onClick={() => ask({ category: c })}
               className={`rounded-full border px-3 py-1.5 text-sm font-medium transition ${
                 active
                   ? "border-teal-300 bg-teal-50 text-teal-800"
@@ -247,7 +284,7 @@ export function NearbySection({
               key={r.m}
               type="button"
               aria-pressed={r.m === radiusM}
-              onClick={() => setRadiusM(r.m)}
+              onClick={() => ask({ radiusM: r.m })}
               // globals.css remaps a specific set of Tailwind classes for dark
               // mode; `bg-slate-900 text-white` is the app's vocabulary for a
               // selected pill (it inverts to light-on-black). Off-vocabulary
@@ -264,13 +301,15 @@ export function NearbySection({
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={() => void load(true)}
-          className="ml-auto text-xs font-medium text-teal-700 hover:underline"
-        >
-          Refresh
-        </button>
+        {status !== "ask" && (
+          <button
+            type="button"
+            onClick={() => void load("refresh")}
+            className="ml-auto text-xs font-medium text-teal-700 hover:underline"
+          >
+            Refresh
+          </button>
+        )}
       </div>
 
       {geo.status === "denied" && (
@@ -279,6 +318,18 @@ export function NearbySection({
           stop. Allow location in your browser&apos;s site settings to search
           from where you actually are.
         </p>
+      )}
+
+      {status === "ask" && (
+        <div className="rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center">
+          <button
+            type="button"
+            onClick={() => ask()}
+            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-800"
+          >
+            Search for {category === "atm" ? "ATMs" : meta.label.toLowerCase()} near {origin.label}
+          </button>
+        </div>
       )}
 
       {status === "off" && (
@@ -318,10 +369,13 @@ export function NearbySection({
 
       {loaded && loaded.places.length > 0 && (
         <>
-          {loaded.stale && (
+          {loaded.old && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              Offline — showing the last results saved for this spot (
-              {formatAge(loaded.ts)}). Opening hours may be out of date.
+              {loaded.old === "offline"
+                ? "Offline — showing the last results saved for this spot"
+                : "Showing the last results saved for this spot"}{" "}
+              ({formatAge(loaded.ts)}). Opening hours may be out of date.
+              {loaded.old === "saved" && " Refresh to search again."}
             </p>
           )}
           <ol className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
