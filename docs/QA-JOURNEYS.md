@@ -58,8 +58,12 @@ No trips → `/trips` and `/calendar` show a friendly "plan a trip" state; the
 with a way back.
 
 ### 8. Nearby (on-the-ground places)
-The trip page's **Nearby right now** section. Three things to check, because
+The trip page's **Nearby right now** section. Four things to check, because
 each fails in a different place:
+- **Never unasked.** Every search is billed. With DevTools → Network open,
+  load a trip, scroll through the whole page, and reorder its stops: no
+  request to `/api/places`. One goes out on Search, Refresh, a category, a
+  distance or "Use my location".
 - **Fallback location.** With location permission *denied*, the section must
   still work, centred on the stop you're on ("Near <stop> · your trip stop").
   Granting location switches it to "Near your location" and re-searches.
@@ -67,12 +71,13 @@ each fails in a different place:
   country. B must show B's city, never A's places — the section is keyed on
   the trip so a client-side switch remounts it.
 - **Offline.** Load results, then go offline (DevTools → Network → Offline) and
-  reload. The last results for that spot must come back **labelled stale**
-  ("Offline — showing the last results saved for this spot"). Showing them
-  unlabelled, or showing nothing, are both bugs.
+  reload. The last results for that spot must come back, and once they're over
+  a day old, **labelled with their age** ("Showing the last results saved for
+  this spot", or "Offline — …" after a Refresh). Showing them unlabelled, or
+  showing nothing, are both bugs.
 
-With no `GOOGLE_PLACES_API_KEY` set, the section must say it isn't configured
-and must not issue any upstream call.
+With no `GOOGLE_PLACES_API_KEY` set, a search must say it isn't configured and
+must not issue any upstream call.
 
 ### 9. No signal
 On a production build, load `/trips` twice (the first load installs the
