@@ -34,7 +34,7 @@ const detail = {
 };
 const rates = { rates: { THB: 32, VND: 26_000, IDR: 16_000, KHR: 4_000 } };
 
-type Answer = () => Promise<Response>;
+type Answer = (signal?: AbortSignal | null) => Promise<Response>;
 const json = (body: unknown, status = 200) => async () =>
   new Response(JSON.stringify(body), { status });
 
@@ -46,10 +46,10 @@ const settle = () => act(async () => void (await new Promise((r) => setTimeout(r
 async function open(answers: Record<string, Answer>, stops = STOPS) {
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) => {
+    vi.fn((url: string, init?: RequestInit) => {
       asked.push(url);
       const answer = answers[url.split("?")[0]];
-      return answer ? answer() : Promise.reject(new Error("not answered in this test"));
+      return answer ? answer(init?.signal) : Promise.reject(new Error("not answered in this test"));
     })
   );
   vi.resetModules();
@@ -63,12 +63,21 @@ const converted = () =>
     .getAllByLabelText("Amount in USD")
     .map((input) => input.parentElement!.textContent!.replace(/^.*≈/, ""));
 
+const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+/** A connection that has died: no answer, until the page gives up on it. */
+const stalled = (signal?: AbortSignal | null) =>
+  new Promise<Response>((_, reject) =>
+    signal?.addEventListener("abort", () => reject(signal.reason))
+  );
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   asked = [];
   localStorage.clear();
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -98,6 +107,8 @@ describe("exchange rates", () => {
       "/api/fx": failure as Answer,
     };
     await open(answers, ["thailand-krabi"]);
+    await later(1_000);
+    expect(count("/api/fx")).toBe(2);
     expect(converted()).toEqual(["—"]);
 
     answers["/api/fx"] = json(rates);
@@ -106,6 +117,25 @@ describe("exchange rates", () => {
     fireEvent.click(toggle);
     await settle();
     expect(converted()).toEqual(["640 THB"]);
+  });
+});
+
+// Every converter waits on the one request, so it has to be a sturdy one.
+describe.each([
+  ["dropped", () => Promise.reject(new TypeError("Failed to fetch")), 1_000],
+  ["stalled", stalled, 11_000],
+])("when the shared rates request is %s", (_, trouble, wait) => {
+  it("tries again, and every stop still gets its amount", async () => {
+    let calls = 0;
+    await open({
+      "/api/region-detail": json(detail),
+      "/api/fx": (signal) => (++calls === 1 ? trouble(signal) : json(rates)()),
+    });
+    await later(wait);
+    expect(count("/api/fx")).toBe(2);
+    expect(converted()).toHaveLength(STOPS.length);
+    expect(converted()).not.toContain("—");
+    expect(converted()).not.toContain("…");
   });
 });
 
@@ -132,6 +162,18 @@ describe("Tripadvisor ratings", () => {
     });
     expect(screen.getAllByText(/on Tripadvisor/)).toHaveLength(STOPS.length - 1);
   });
+});
+
+it("doesn't hold up the other ratings for one that has stalled", async () => {
+  let calls = 0;
+  await open({
+    "/api/tripadvisor": () =>
+      ++calls === 1
+        ? stalled()
+        : json({ found: true, rating: 4, reviewCount: 9, webUrl: null, ranking: null })(),
+  });
+  await later(3_000);
+  expect(screen.getAllByText(/on Tripadvisor/)).toHaveLength(STOPS.length - 1);
 });
 
 it("asks for what differs by stop once per stop", async () => {

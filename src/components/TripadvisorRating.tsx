@@ -12,6 +12,8 @@ interface TaData {
 
 /** Whether ratings are set up on this deployment, once a first lookup says. */
 let setUp: Promise<boolean> | null = null;
+/** How long the others wait to hear, so one slow lookup can't hold them up. */
+const MAX_WAIT = 3_000;
 
 /**
  * Null when ratings aren't set up. The first lookup finds that out for the
@@ -26,10 +28,11 @@ async function lookUp(destination: string): Promise<TaData | null> {
   if (setUp) return (await setUp) ? ask() : null;
 
   const first = ask();
-  setUp = first.then(
-    (d) => d.configured !== false,
-    () => true // Couldn't tell, so the others find out for themselves.
-  );
+  // Can't tell, or not in time: the others find out for themselves.
+  setUp = Promise.race([
+    first.then((d) => d.configured !== false, () => true),
+    new Promise<boolean>((r) => setTimeout(() => r(true), MAX_WAIT)),
+  ]);
   return first;
 }
 
