@@ -102,12 +102,27 @@ const TRIP_PAGE = /^\/trips\/[^/]+(\/(days|journal))?$/;
  * the page, so without this there would be nothing to show on a reload — or a
  * click, which falls back to loading the page — once the signal is gone. One
  * copy per release will do.
+ *
+ * Its scripts and styles are saved with it. A click doesn't request the ones
+ * already running, which may be saved only in the last release's cache, and
+ * that one is dropped a release before this one. They go first: a page saved
+ * without them would open and never finish loading.
  */
 async function saveTripPage(pathname) {
   const cache = await caches.open(CACHE);
   if (await cache.match(pathname)) return;
   const res = await fetch(pathname);
-  if (res.ok) await cache.put(pathname, res);
+  if (!res.ok) return;
+  const html = await res.clone().text();
+  const files = new Set(html.match(/\/_next\/static\/[^"'\\\s<>]+/g));
+  await Promise.all(
+    [...files].map(async (file) => {
+      if (await cache.match(file)) return;
+      const copy = (await savedByOtherRelease(file)) || (await fetch(file));
+      if (copy.ok) await cache.put(file, copy);
+    })
+  );
+  await cache.put(pathname, res);
 }
 
 function inPaths(pathname, paths) {

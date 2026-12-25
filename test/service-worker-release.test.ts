@@ -257,6 +257,44 @@ describe("a trip with no signal", () => {
     expect(await current.get("/trips/a", offline, "navigate")).toBe("page /trips/a");
   });
 
+  describe("clicked, then left for two releases", () => {
+    const script = "/_next/static/chunks/shared-b.js";
+    const page = `<script src="${script}" async=""></script>`;
+    /** Release b's server, for everything but its scripts. */
+    const server =
+      (scripts: Network): Network =>
+      (url) =>
+        url.includes("/_next/static/") ? scripts(url) : new Response(url.includes("_rsc") ? "data" : page);
+
+    // The script arrived with the page load that brought release b in, so it's
+    // in release a's cache, and a click doesn't ask for it again.
+    it("still has the scripts it needs", async () => {
+      const caches = cacheStorage();
+      await (await release("a", caches)).get(script, serving("b's code"));
+      const b = await release("b", caches);
+      await b.get("/trips/x?_rsc=x1", server(offline), "cors", click);
+      await release("c", caches);
+      const d = await release("d", caches);
+      expect(await caches.keys()).toEqual(["ss-b", "ss-c", "ss-d"]);
+      expect(await d.get("/trips/x", offline, "navigate")).toBe(page);
+      expect(await d.get(script, offline)).toBe("b's code");
+    });
+
+    it("fetches the scripts no release has saved", async () => {
+      const b = await release("b", cacheStorage());
+      await b.get("/trips/x?_rsc=x1", server(serving("b's code")), "cors", click);
+      expect(await b.get(script, offline)).toBe("b's code");
+    });
+
+    it("isn't saved without its scripts, and is on the next click", async () => {
+      const b = await release("b", cacheStorage());
+      await b.get("/trips/x?_rsc=x1", server(offline), "cors", click);
+      expect(await b.get("/trips/x", offline, "navigate")).toBeUndefined();
+      await b.get("/trips/x?_rsc=x1", server(serving("b's code")), "cors", click);
+      expect(await b.get("/trips/x", offline, "navigate")).toBe(page);
+    });
+  });
+
   it("fetches a clicked trip's page once a release, not on every click", async () => {
     const worker = await release("r1", cacheStorage());
     const pages: string[] = [];
