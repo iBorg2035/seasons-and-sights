@@ -2,14 +2,14 @@ import { NextResponse } from "next/server";
 import { fetchWeather, freshFor } from "@/lib/weather";
 
 /**
- * Lets Vercel answer without running this for up to half an hour, and never past
- * the point where the forecast is too old to call "right now". So an old one
- * shown because the service is down isn't kept at all, and there's no
- * stale-while-revalidate, which would show one visitor the expired forecast.
+ * Lets Vercel answer without running this for up to half an hour, but not past
+ * the point where the forecast is too old to call "right now". One already past
+ * it, shown because the service is down, is kept for a minute: long enough not
+ * to ask a struggling service on every visit. No stale-while-revalidate, which
+ * would show one visitor the expired forecast.
  */
-function keep(seconds: number): HeadersInit | undefined {
-  if (seconds < 1) return undefined;
-  return { "cache-control": `public, s-maxage=${Math.min(1800, Math.floor(seconds))}` };
+function keep(seconds: number): HeadersInit {
+  return { "cache-control": `public, s-maxage=${Math.min(1800, Math.max(60, Math.floor(seconds)))}` };
 }
 
 export async function GET(request: Request) {

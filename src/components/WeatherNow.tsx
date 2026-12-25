@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { WeatherSnapshot } from "@/lib/weather";
-import { describeWeather } from "@/lib/weather";
+import { ageOf, describeWeather } from "@/lib/weather";
 import { MONTH_NAMES } from "@/lib/season";
 
 function dayLabel(iso: string): string {
@@ -39,6 +39,27 @@ function localTimeNow(timezone: string): string | null {
   }
 }
 
+/**
+ * When it was measured, if that's too long ago to call "right now": this device
+ * has no signal and saved it earlier, or the weather service is down. Two hours,
+ * so that a device whose clock is a little off doesn't call a new one old.
+ */
+function measuredEarlier({ measuredAt, timezone }: WeatherSnapshot): string | null {
+  if (!measuredAt || ageOf(measuredAt) < 2 * 60 * 60 * 1000) return null;
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone ?? undefined,
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(measuredAt));
+}
+
+/** The place's date today, like the forecast's own: "2026-06-16". */
+function todayThere(timezone: string | null): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: timezone ?? undefined }).format(new Date());
+}
+
 export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
   const [data, setData] = useState<WeatherSnapshot | null>(null);
   const [error, setError] = useState(false);
@@ -56,9 +77,22 @@ export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
     };
   }, [lat, lng]);
 
+  const earlier = data && measuredEarlier(data);
+  // An old forecast's first days may be over.
+  const days = earlier
+    ? data.daily.filter((d) => d.date >= todayThere(data.timezone))
+    : data?.daily;
+
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="font-semibold text-slate-900">Weather right now</h3>
+      <h3 className="font-semibold text-slate-900">
+        {earlier ? "Last known weather" : "Weather right now"}
+      </h3>
+      {earlier && (
+        <p className="mt-1 text-sm text-slate-500">
+          From {earlier} there. Couldn&apos;t get anything newer.
+        </p>
+      )}
 
       {error && (
         <p className="mt-2 text-sm text-slate-400">Live weather unavailable.</p>
@@ -105,7 +139,7 @@ export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
           )}
 
           <div className="mt-4 grid grid-cols-5 gap-2">
-            {data.daily.slice(0, 5).map((d) => (
+            {days?.slice(0, 5).map((d) => (
               <div
                 key={d.date}
                 className="rounded-lg bg-slate-50 p-2 text-center"

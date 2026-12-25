@@ -46,10 +46,12 @@ interface OpenMeteoResponse {
 const MINUTE = 60_000;
 /** Older than this isn't "right now", so it's fetched again. */
 const FRESH = 60 * MINUTE;
-/** With the service down, better than nothing up to here. */
-const USABLE = 3 * 60 * MINUTE;
+/** With the service down, better than nothing up to here. The card says how old. */
+const USABLE = 24 * 60 * MINUTE;
 /** Past this, a request has stalled rather than being slow. */
 const TIMEOUT = 8_000;
+/** The same, when there's a usable copy to show instead of waiting. */
+const SHORT_TIMEOUT = 2_000;
 
 function measuredAt({ current, utc_offset_seconds: offset }: OpenMeteoResponse) {
   if (!current?.time || offset === undefined) return null;
@@ -57,7 +59,7 @@ function measuredAt({ current, utc_offset_seconds: offset }: OpenMeteoResponse) 
 }
 
 /** How long ago that was, in ms. Infinity if it isn't known. */
-const ageOf = (measured: string | null) =>
+export const ageOf = (measured: string | null | undefined) =>
   measured ? Date.now() - Date.parse(measured) : Infinity;
 
 /** How much longer a forecast can be called "right now", in ms; 0 if it can't. */
@@ -65,8 +67,12 @@ export function freshFor(weather: WeatherSnapshot): number {
   return Math.max(0, FRESH - ageOf(weather.measuredAt));
 }
 
-async function askForecast(url: URL, keep: RequestInit): Promise<OpenMeteoResponse> {
-  const res = await fetch(url, { ...keep, signal: AbortSignal.timeout(TIMEOUT) });
+async function askForecast(
+  url: URL,
+  keep: RequestInit,
+  timeout = TIMEOUT
+): Promise<OpenMeteoResponse> {
+  const res = await fetch(url, { ...keep, signal: AbortSignal.timeout(timeout) });
   if (!res.ok) {
     throw new Error(`Open-Meteo responded ${res.status}`);
   }
@@ -98,10 +104,11 @@ export async function fetchWeather(
   let data = await askForecast(url, { next: { revalidate: 30 * 60 } });
   const age = ageOf(measuredAt(data));
   if (age > FRESH) {
+    const usable = age <= USABLE;
     try {
-      data = await askForecast(url, { cache: "no-store" });
+      data = await askForecast(url, { cache: "no-store" }, usable ? SHORT_TIMEOUT : TIMEOUT);
     } catch (err) {
-      if (age > USABLE) throw err;
+      if (!usable) throw err;
     }
   }
 

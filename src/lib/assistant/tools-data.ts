@@ -400,6 +400,7 @@ export async function getLiveWeatherForRegion(regionId: string) {
       id: r.id,
       name: r.name,
       timezone: weather.timezone,
+      measuredAt: weather.measuredAt,
       current: weather.current,
       sunrise: weather.sunrise,
       sunset: weather.sunset,

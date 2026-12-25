@@ -92,25 +92,32 @@ describe("live weather", () => {
     expect(asked).toEqual(["saved"]);
   });
 
-  it("falls back to a copy a few hours old when the service fails", async () => {
-    upstream({ saved: ok(forecast(2.5, 19)), live: busy });
+  it("falls back to the saved copy when the service fails, and says how old it is", async () => {
+    upstream({ saved: ok(forecast(23, 19)), live: busy });
     const res = await ask(weather);
-    // Kept, it would still be shown once the service is back.
-    expect(kept(res)).toBeNull();
-    expect(await temperature(res)).toBe(19);
+    // Kept longer, it would still be shown once the service is back. Not kept,
+    // every visit would ask a service that's already struggling.
+    expect(kept(res)).toEqual({ public: true, "s-maxage": 60 });
+    expect(await res.json()).toMatchObject({
+      current: { temperature: 19 },
+      measuredAt: new Date(NOW - 23 * HOUR).toISOString(),
+    });
   });
 
-  it("says so, rather than show an older one", async () => {
-    upstream({ saved: ok(forecast(3.5, 18)), live: busy });
+  it("isn't more than a day old, even then", async () => {
+    upstream({ saved: ok(forecast(25, 18)), live: busy });
     expect((await ask(weather)).status).toBe(502);
   });
 
-  it("gives up on a service that has stalled, saved copy or not", async () => {
+  it.each([
+    ["sooner when there's a copy to show instead", 9, 2000],
+    ["later when there isn't", 48, 8000],
+  ])("gives up on a service that has stalled, %s", async (_, hoursAgo, wait) => {
     const limit = vi.spyOn(AbortSignal, "timeout");
-    const { signals } = upstream({ saved: ok(forecast(9, 14)), live: ok(forecast(0, 21)) });
+    const { signals } = upstream({ saved: ok(forecast(hoursAgo, 14)), live: ok(forecast(0, 21)) });
     await ask(weather);
     expect(signals).toEqual(limit.mock.results.map((r) => r.value));
-    expect(limit.mock.calls).toEqual([[8000], [8000]]);
+    expect(limit.mock.calls).toEqual([[8000], [wait]]);
   });
 
   it.each([
