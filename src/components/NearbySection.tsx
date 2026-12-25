@@ -6,6 +6,7 @@ import { tripDateRanges } from "@/lib/trip-plan";
 import { tripSlimLegs } from "@/lib/trip-plan-slim";
 import { fallbackOrigin, type NearbyOrigin } from "@/lib/nearby-origin";
 import { useGeolocation } from "@/lib/use-geolocation";
+import { sessionEpoch } from "@/lib/session-epoch";
 import {
   NEARBY_CATEGORIES,
   type NearbyCategory,
@@ -57,7 +58,7 @@ interface Loaded {
  * did to ask for one gets past "saved".
  */
 type LoadMode =
-  /** Show what this device has for the spot, however old; never search. */
+  /** Show what this device has for the spot, however old; never start a search. */
   | "saved"
   /** Search unless there are results from the last day. */
   | "search"
@@ -76,12 +77,16 @@ const searching = new Map<string, Promise<{ places: NearbyPlace[]; ts: number } 
  *
  * Every search is billed, so asking again while the same one is out waits for
  * that answer. It also means a slow answer can't replace a newer one.
+ *
+ * Not saved if the traveler signed out meanwhile: sign-out has cleared these
+ * from the device, and each says where they were.
  */
 function searchPlaces(lat: number, lng: number, category: NearbyCategory, radiusM: number) {
   const key = nearbyCacheKey(lat, lng, category, radiusM);
   const out = searching.get(key);
   if (out) return out;
 
+  const epoch = sessionEpoch();
   const search = (async () => {
     const giveUp = new AbortController();
     const timer = setTimeout(
@@ -101,7 +106,9 @@ function searchPlaces(lat: number, lng: number, category: NearbyCategory, radius
       if (data.configured === false) return null;
       if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
       const found = { places: data.places ?? [], ts: Date.now() };
-      writeNearbyCache(key, { ...found, center: { lat, lng }, radiusM });
+      if (sessionEpoch() === epoch) {
+        writeNearbyCache(key, { ...found, center: { lat, lng }, radiusM });
+      }
       return found;
     } finally {
       clearTimeout(timer);
@@ -179,17 +186,21 @@ export function NearbySection({
       const ticket = ++latestLoad.current;
       if (lat == null || lng == null) return;
       const superseded = () => ticket !== latestLoad.current;
-      const cached = readNearbyCache(nearbyCacheKey(lat, lng, category, radiusM));
+      const key = nearbyCacheKey(lat, lng, category, radiusM);
+      const cached = readNearbyCache(key);
+      // A search for exactly this is out already, so wait for it whatever the
+      // mode: it costs nothing more, and its answer beats anything saved.
+      const underWay = searching.has(key);
 
       // A fresh local hit answers without a network round trip *or* a billed
       // API call. Only an explicit refresh looks past it.
       const fresh = cached != null && Date.now() - cached.ts < STALE_AFTER;
-      if (cached && fresh && mode !== "refresh") {
+      if (cached && fresh && mode !== "refresh" && !underWay) {
         setLoaded({ places: cached.places, ts: cached.ts, old: null });
         setStatus("idle");
         return;
       }
-      if (mode === "saved") {
+      if (mode === "saved" && !underWay) {
         // Finding nothing a while ago isn't worth showing: offer to look again.
         const worthShowing = cached != null && cached.places.length > 0;
         if (worthShowing) setLoaded({ places: cached.places, ts: cached.ts, old: "saved" });

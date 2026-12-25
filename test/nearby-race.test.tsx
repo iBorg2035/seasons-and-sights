@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NearbySection } from "@/components/NearbySection";
+import { clearLocalUserData } from "@/lib/local-user-data";
 import { readNearbyCache } from "@/lib/nearby-cache";
 import type { SavedTripLite } from "@/lib/saved-trips";
 
@@ -147,6 +148,37 @@ describe("asking again while the same search is out", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
   });
 
+  // It was paid for, so it has to be shown.
+  it("shows a refresh's answer even if the category is tapped meanwhile", async () => {
+    const net = slowNetwork();
+    vi.stubGlobal("fetch", net.fetch);
+    render(<NearbySection today={new Date()} trip={trip} />);
+    search();
+    await act(async () => net.calls[0].answer("Old Coffee"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: /Coffee/ }));
+    await settle();
+    expect(net.calls).toHaveLength(2);
+    await act(async () => net.calls[1].answer("New Coffee"));
+    expect(screen.getByText("New Coffee")).toBeTruthy();
+    expect(screen.queryByText("Old Coffee")).toBeNull();
+  });
+
+  it("shows the answer when the trip's stops move away and back meanwhile", async () => {
+    const net = slowNetwork();
+    vi.stubGlobal("fetch", net.fetch);
+    const elsewhere: SavedTripLite = { ...trip, stops: [["thailand-bangkok", 1]] };
+    const view = render(<NearbySection today={new Date()} trip={trip} />);
+    search();
+    view.rerender(<NearbySection today={new Date()} trip={elsewhere} />);
+    await settle();
+    view.rerender(<NearbySection today={new Date()} trip={trip} />);
+    await settle();
+    expect(net.calls).toHaveLength(1);
+    await act(async () => net.calls[0].answer("Hoi An Coffee"));
+    expect(screen.getByText("Hoi An Coffee")).toBeTruthy();
+  });
+
   it("gives up on a connection that has died, so it can be asked again", async () => {
     vi.useFakeTimers();
     try {
@@ -167,5 +199,18 @@ describe("asking again while the same search is out", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// The saved copy says where the traveler was standing.
+describe("signing out while a search is out", () => {
+  it("doesn't save its answer to the device", async () => {
+    const net = slowNetwork();
+    vi.stubGlobal("fetch", net.fetch);
+    render(<NearbySection today={new Date()} trip={trip} />);
+    search();
+    await act(async () => clearLocalUserData());
+    await act(async () => net.calls[0].answer("Where I Was"));
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("seasons-nearby:"))).toEqual([]);
   });
 });
