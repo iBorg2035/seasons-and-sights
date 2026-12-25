@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { liveRates } from "@/lib/live-rates";
 
 export function CurrencyConverter({ currency }: { currency: string }) {
   const code = currency.match(/\(([A-Z]{3})\)/)?.[1];
@@ -11,11 +12,10 @@ export function CurrencyConverter({ currency }: { currency: string }) {
   useEffect(() => {
     if (!code) return;
     let active = true;
-    fetch("/api/fx")
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d: { rates: Record<string, number> | null }) => {
+    liveRates()
+      .then((rates) => {
         if (!active) return;
-        const r = d.rates?.[code];
+        const r = rates[code];
         r ? setRate(r) : setFailed(true);
       })
       .catch(() => active && setFailed(true));
