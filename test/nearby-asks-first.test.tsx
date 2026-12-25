@@ -35,12 +35,12 @@ const place = (name: string) => ({
   distanceKm: 0.4,
 });
 
-/** Results already on this device for a stop, found `age` ago. */
-function save(regionId: string, name: string, age: number) {
+/** Results already on this device for a stop, found `age` ago. Null: it found nothing. */
+function save(regionId: string, name: string | null, age: number) {
   const { lat, lng } = REGIONS_SLIM.find((r) => r.id === regionId)!;
   localStorage.setItem(
     nearbyCacheKey(lat, lng, "coffee", 1500),
-    JSON.stringify({ places: [place(name)], ts: Date.now() - age, center: { lat, lng }, radiusM: 1500 })
+    JSON.stringify({ places: name ? [place(name)] : [], ts: Date.now() - age, center: { lat, lng }, radiusM: 1500 })
   );
 }
 
@@ -99,6 +99,33 @@ describe("without being asked, Nearby never searches", () => {
     view.rerender(<NearbySection today={today} trip={trip("vietnam-hoian")} />);
     await settle();
     expect(screen.getByText("Found 1")).toBeTruthy();
+    expect(searches).toHaveLength(1);
+  });
+
+  // Undoing a change to the trip isn't asking again.
+  it("not when the stops change back to one whose search failed", async () => {
+    const failing = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", failing);
+    const view = render(<NearbySection today={today} trip={trip("vietnam-hoian")} />);
+    await tap(/^Search for/);
+    expect(failing).toHaveBeenCalledTimes(1);
+    view.rerender(<NearbySection today={today} trip={trip("thailand-bangkok")} />);
+    await settle();
+    view.rerender(<NearbySection today={today} trip={trip("vietnam-hoian")} />);
+    await settle();
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /^Search for coffee near Hoi An/ })).toBeTruthy();
+  });
+
+  it("not when it found nothing a while ago: it offers to look again", async () => {
+    save("vietnam-hoian", null, 21 * 24 * HOUR);
+    render(<NearbySection today={today} trip={trip("vietnam-hoian")} />);
+    await settle();
+    expect(searches).toHaveLength(0);
+    expect(screen.queryByText(/No coffee found/)).toBeNull();
+    await tap(/^Search for coffee/);
     expect(searches).toHaveLength(1);
   });
 

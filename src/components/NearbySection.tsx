@@ -64,6 +64,53 @@ type LoadMode =
   /** Search regardless. */
   | "refresh";
 
+/** Long enough for a slow connection; past it, one that has died. */
+const SEARCH_TIMEOUT = 30_000;
+
+/** Searches still out, by the spot and what was asked for. */
+const searching = new Map<string, Promise<{ places: NearbyPlace[]; ts: number } | null>>();
+
+/**
+ * Searches, and saves the answer for next time whether or not anyone is still
+ * waiting for it. Null when the search isn't set up on this deployment.
+ *
+ * Every search is billed, so asking again while the same one is out waits for
+ * that answer. It also means a slow answer can't replace a newer one.
+ */
+function searchPlaces(lat: number, lng: number, category: NearbyCategory, radiusM: number) {
+  const key = nearbyCacheKey(lat, lng, category, radiusM);
+  const out = searching.get(key);
+  if (out) return out;
+
+  const search = (async () => {
+    const giveUp = new AbortController();
+    const timer = setTimeout(
+      () => giveUp.abort(new Error("Nearby search took too long. Try again.")),
+      SEARCH_TIMEOUT
+    );
+    try {
+      const res = await fetch(
+        `/api/places?lat=${lat}&lng=${lng}&category=${category}&radius=${radiusM}`,
+        { signal: giveUp.signal }
+      );
+      const data = (await res.json()) as {
+        configured?: boolean;
+        places?: NearbyPlace[];
+        error?: string;
+      };
+      if (data.configured === false) return null;
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      const found = { places: data.places ?? [], ts: Date.now() };
+      writeNearbyCache(key, { ...found, center: { lat, lng }, radiusM });
+      return found;
+    } finally {
+      clearTimeout(timer);
+    }
+  })().finally(() => searching.delete(key));
+  searching.set(key, search);
+  return search;
+}
+
 /**
  * "What's good right here" — the on-the-ground half of the app.
  *
@@ -91,10 +138,9 @@ export function NearbySection({
   const [query, setQuery] = useState<{
     category: NearbyCategory;
     radiusM: number;
-    /** The spot the traveler last asked about, as in `here`. Not a yes/no: if
-     *  the trip's stops change, the new spot hasn't been asked about. */
-    askedAt: string | null;
-  }>({ category: "coffee", radiusM: RADII[0].m, askedAt: null });
+    /** How many times the traveler has asked for results. */
+    asks: number;
+  }>({ category: "coffee", radiusM: RADII[0].m, asks: 0 });
   const { category, radiusM } = query;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   // "ask": nothing saved for this spot, and no search asked for yet.
@@ -118,13 +164,8 @@ export function NearbySection({
 
   const lat = origin?.lat;
   const lng = origin?.lng;
-  const here = `${lat},${lng}`;
-  // What changing the search may do on its own. A location only ever comes
-  // from pressing "Use my location", so having one is having asked.
-  const onChange: LoadMode =
-    origin?.source === "gps" || query.askedAt === here ? "search" : "saved";
   const ask = (change: { category?: NearbyCategory; radiusM?: number } = {}) =>
-    setQuery((q) => ({ ...q, ...change, askedAt: here }));
+    setQuery((q) => ({ ...q, ...change, asks: q.asks + 1 }));
 
   // Each load takes a number; only the latest may touch the results. Switching
   // category, radius or place while a slow request was out let the older
@@ -138,62 +179,31 @@ export function NearbySection({
       const ticket = ++latestLoad.current;
       if (lat == null || lng == null) return;
       const superseded = () => ticket !== latestLoad.current;
-      const startedAt = Date.now();
-      const key = nearbyCacheKey(lat, lng, category, radiusM);
-      const cached = readNearbyCache(key);
+      const cached = readNearbyCache(nearbyCacheKey(lat, lng, category, radiusM));
 
       // A fresh local hit answers without a network round trip *or* a billed
       // API call. Only an explicit refresh looks past it.
       const fresh = cached != null && Date.now() - cached.ts < STALE_AFTER;
-      if (cached && (mode === "saved" || (mode === "search" && fresh))) {
-        setLoaded({ places: cached.places, ts: cached.ts, old: fresh ? null : "saved" });
+      if (cached && fresh && mode !== "refresh") {
+        setLoaded({ places: cached.places, ts: cached.ts, old: null });
         setStatus("idle");
         return;
       }
       if (mode === "saved") {
-        setStatus("ask");
+        // Finding nothing a while ago isn't worth showing: offer to look again.
+        const worthShowing = cached != null && cached.places.length > 0;
+        if (worthShowing) setLoaded({ places: cached.places, ts: cached.ts, old: "saved" });
+        setStatus(worthShowing ? "idle" : "ask");
         return;
       }
 
       setStatus("loading");
       setErrorMsg(null);
       try {
-        const res = await fetch(
-          `/api/places?lat=${lat}&lng=${lng}&category=${category}&radius=${radiusM}`
-        );
-        const data = (await res.json()) as {
-          configured?: boolean;
-          places?: NearbyPlace[];
-          error?: string;
-        };
-        if (superseded()) {
-          // Still right for its own spot and category, so keep it for later —
-          // unless a newer answer for the same one is already saved (two
-          // refreshes in a row): the older list mustn't replace it as fresh.
-          const saved = readNearbyCache(key);
-          if (res.ok && data.configured !== false && (!saved || saved.ts < startedAt)) {
-            writeNearbyCache(key, { places: data.places ?? [], ts: Date.now(), center: { lat, lng }, radiusM });
-          }
-          return;
-        }
-
-        if (data.configured === false) {
-          setStatus("off");
-          setLoaded(null);
-          return;
-        }
-        if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-
-        const ts = Date.now();
-        const places = data.places ?? [];
-        setLoaded({ places, ts, old: null });
-        setStatus("idle");
-        writeNearbyCache(key, {
-          places,
-          ts,
-          center: { lat, lng },
-          radiusM,
-        });
+        const found = await searchPlaces(lat, lng, category, radiusM);
+        if (superseded()) return;
+        setLoaded(found && { ...found, old: null });
+        setStatus(found ? "idle" : "off");
       } catch (err) {
         if (superseded()) return;
         // Offline or upstream down. Anything previously seen for this exact
@@ -218,10 +228,19 @@ export function NearbySection({
   // (Next reuses it across /trips/[id] navigations, so stale places from the
   // previous trip would otherwise sit there looking current). `query` is a new
   // object on every tap, so tapping the category already picked counts too.
+  //
+  // Each ask is good for one search. A later change that nobody asked to
+  // search for — the trip's stops moving, even back to a spot asked about
+  // before — only shows what's saved. A location only ever comes from pressing
+  // "Use my location", so having one is having asked.
+  const asksAnswered = useRef(0);
+  const located = origin?.source === "gps";
   useEffect(() => {
+    const asked = located || query.asks !== asksAnswered.current;
+    asksAnswered.current = query.asks;
     setLoaded(null);
-    void load(onChange);
-  }, [load, query, onChange]);
+    void load(asked ? "search" : "saved");
+  }, [load, query, located]);
 
   if (!origin) {
     return (
@@ -305,9 +324,10 @@ export function NearbySection({
           <button
             type="button"
             onClick={() => void load("refresh")}
-            className="ml-auto text-xs font-medium text-teal-700 hover:underline"
+            disabled={status === "loading"}
+            className="ml-auto text-xs font-medium text-teal-700 hover:underline disabled:opacity-60 disabled:hover:no-underline"
           >
-            Refresh
+            {status === "loading" ? "Searching…" : "Refresh"}
           </button>
         )}
       </div>
@@ -359,6 +379,17 @@ export function NearbySection({
         </p>
       )}
 
+      {loaded?.old && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          {loaded.old === "offline"
+            ? "Offline — showing the last results saved for this spot"
+            : "Showing the last results saved for this spot"}{" "}
+          ({formatAge(loaded.ts)}).
+          {loaded.places.length > 0 && " Opening hours may be out of date."}
+          {loaded.old === "saved" && status !== "loading" && " Refresh to search again."}
+        </p>
+      )}
+
       {loaded && loaded.places.length === 0 && status !== "loading" && (
         <p className="rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500">
           No {meta.label.toLowerCase()} found within{" "}
@@ -369,15 +400,6 @@ export function NearbySection({
 
       {loaded && loaded.places.length > 0 && (
         <>
-          {loaded.old && (
-            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              {loaded.old === "offline"
-                ? "Offline — showing the last results saved for this spot"
-                : "Showing the last results saved for this spot"}{" "}
-              ({formatAge(loaded.ts)}). Opening hours may be out of date.
-              {loaded.old === "saved" && " Refresh to search again."}
-            </p>
-          )}
           <ol className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
             {loaded.places.map((p, i) => (
               <li key={p.id} className="flex gap-3 px-4 py-3">

@@ -97,25 +97,75 @@ describe("switching category while a lookup is out", () => {
   });
 });
 
-// Review finding: a superseded answer was saved unconditionally, so after two
-// refreshes in a row the older list replaced the newer one, stamped as fresh.
-describe("two refreshes in a row", () => {
-  it("never let the older answer replace the newer one, on screen or saved", async () => {
+// Each search is billed, and nobody waiting on a slow one taps just once. One
+// at a time per spot also means an older answer can't replace a newer one.
+describe("asking again while the same search is out", () => {
+  const food = () => fireEvent.click(screen.getByRole("button", { name: /Food/ }));
+  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+
+  it("waits for its answer rather than searching twice", async () => {
+    const net = slowNetwork();
+    vi.stubGlobal("fetch", net.fetch);
+    render(<NearbySection today={new Date()} trip={trip} />);
+    food();
+    food();
+    await settle();
+    expect(net.calls).toHaveLength(1);
+    await act(async () => net.calls[0].answer("Pho Shop"));
+    expect(screen.getByText("Pho Shop")).toBeTruthy();
+  });
+
+  it("does so after looking at something else, too", async () => {
+    const net = slowNetwork();
+    vi.stubGlobal("fetch", net.fetch);
+    render(<NearbySection today={new Date()} trip={trip} />);
+    food();
+    fireEvent.click(screen.getByRole("button", { name: /ATM/ }));
+    food();
+    await settle();
+    expect(net.calls).toHaveLength(2);
+    await act(async () => net.calls[0].answer("Pho Shop"));
+    await act(async () => net.calls[1].answer("Cash Machine"));
+    expect(screen.getByText("Pho Shop")).toBeTruthy();
+    expect(screen.queryByText("Cash Machine")).toBeNull();
+  });
+
+  it("says a refresh is under way, and doesn't take another", async () => {
     const net = slowNetwork();
     vi.stubGlobal("fetch", net.fetch);
     render(<NearbySection today={new Date()} trip={trip} />);
     search();
-    await waitFor(() => expect(net.calls).toHaveLength(1));
-    fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
-    await waitFor(() => expect(net.calls).toHaveLength(2));
-    expect(net.calls[1].url).toBe(net.calls[0].url);
-
-    await act(async () => net.calls[1].answer("New Coffee"));
-    await screen.findByText("New Coffee");
     await act(async () => net.calls[0].answer("Old Coffee"));
-
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const busy = screen.getByRole<HTMLButtonElement>("button", { name: "Searching…" });
+    expect(busy.disabled).toBe(true);
+    fireEvent.click(busy);
+    expect(net.calls).toHaveLength(2);
+    await act(async () => net.calls[1].answer("New Coffee"));
+    expect(screen.getByText("New Coffee")).toBeTruthy();
     expect(screen.queryByText("Old Coffee")).toBeNull();
-    const coffeeKey = Object.keys(localStorage).find((k) => k.includes(",coffee,"))!;
-    expect(readNearbyCache(coffeeKey)?.places.map((p) => p.name)).toEqual(["New Coffee"]);
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
+  });
+
+  it("gives up on a connection that has died, so it can be asked again", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetch = vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_, reject) =>
+            init.signal!.addEventListener("abort", () => reject(init.signal!.reason))
+          )
+      );
+      vi.stubGlobal("fetch", fetch);
+      render(<NearbySection today={new Date()} trip={trip} />);
+      search();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+      expect(screen.getByText(/took too long/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
