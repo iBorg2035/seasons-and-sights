@@ -164,6 +164,26 @@ describe("asking again while the same search is out", () => {
     expect(screen.queryByText("Old Coffee")).toBeNull();
   });
 
+  it("keeps saved places on screen until the answer comes", async () => {
+    const net = slowNetwork();
+    vi.stubGlobal("fetch", net.fetch);
+    render(<NearbySection today={new Date()} trip={trip} />);
+    search();
+    await act(async () => net.calls[0].answer("Saved Coffee"));
+    const key = Object.keys(localStorage).find((k) => k.includes(",coffee,"))!;
+    const saved = readNearbyCache(key)!;
+    localStorage.setItem(key, JSON.stringify({ ...saved, ts: Date.now() - 72 * 60 * 60 * 1000 }));
+
+    fireEvent.click(screen.getByRole("button", { name: /Coffee/ }));
+    await settle();
+    expect(net.calls).toHaveLength(2);
+    expect(screen.getByText("Saved Coffee")).toBeTruthy();
+    expect(screen.getByText(/last results saved for this spot \(3d ago\)/)).toBeTruthy();
+    await act(async () => net.calls[1].answer("New Coffee"));
+    expect(screen.getByText("New Coffee")).toBeTruthy();
+    expect(screen.queryByText(/last results saved/)).toBeNull();
+  });
+
   it("shows the answer when the trip's stops move away and back meanwhile", async () => {
     const net = slowNetwork();
     vi.stubGlobal("fetch", net.fetch);
@@ -212,5 +232,24 @@ describe("signing out while a search is out", () => {
     await act(async () => clearLocalUserData());
     await act(async () => net.calls[0].answer("Where I Was"));
     expect(Object.keys(localStorage).filter((k) => k.startsWith("seasons-nearby:"))).toEqual([]);
+  });
+
+  it("doesn't make the next person's search wait on it, and saves theirs", async () => {
+    const net = slowNetwork();
+    vi.stubGlobal("fetch", net.fetch);
+    const before = render(<NearbySection today={new Date()} trip={trip} />);
+    search();
+    await act(async () => clearLocalUserData());
+    before.unmount();
+
+    render(<NearbySection today={new Date()} trip={trip} />);
+    search();
+    await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+    expect(net.calls).toHaveLength(2);
+    await act(async () => net.calls[1].answer("Next Coffee"));
+    await act(async () => net.calls[0].answer("Where I Was"));
+    expect(screen.getByText("Next Coffee")).toBeTruthy();
+    const key = Object.keys(localStorage).find((k) => k.startsWith("seasons-nearby:"))!;
+    expect(readNearbyCache(key)?.places.map((p) => p.name)).toEqual(["Next Coffee"]);
   });
 });

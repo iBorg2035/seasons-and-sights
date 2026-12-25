@@ -68,8 +68,12 @@ type LoadMode =
 /** Long enough for a slow connection; past it, one that has died. */
 const SEARCH_TIMEOUT = 30_000;
 
-/** Searches still out, by the spot and what was asked for. */
+/** Searches still out, by `searchId`. */
 const searching = new Map<string, Promise<{ places: NearbyPlace[]; ts: number } | null>>();
+
+/** The spot and what was asked for, and who by: whoever uses this device after
+ *  a sign-out doesn't wait on a search from before it, which won't be saved. */
+const searchId = (cacheKey: string) => `${sessionEpoch()} ${cacheKey}`;
 
 /**
  * Searches, and saves the answer for next time whether or not anyone is still
@@ -83,7 +87,8 @@ const searching = new Map<string, Promise<{ places: NearbyPlace[]; ts: number } 
  */
 function searchPlaces(lat: number, lng: number, category: NearbyCategory, radiusM: number) {
   const key = nearbyCacheKey(lat, lng, category, radiusM);
-  const out = searching.get(key);
+  const id = searchId(key);
+  const out = searching.get(id);
   if (out) return out;
 
   const epoch = sessionEpoch();
@@ -113,8 +118,8 @@ function searchPlaces(lat: number, lng: number, category: NearbyCategory, radius
     } finally {
       clearTimeout(timer);
     }
-  })().finally(() => searching.delete(key));
-  searching.set(key, search);
+  })().finally(() => searching.delete(id));
+  searching.set(id, search);
   return search;
 }
 
@@ -190,7 +195,7 @@ export function NearbySection({
       const cached = readNearbyCache(key);
       // A search for exactly this is out already, so wait for it whatever the
       // mode: it costs nothing more, and its answer beats anything saved.
-      const underWay = searching.has(key);
+      const underWay = searching.has(searchId(key));
 
       // A fresh local hit answers without a network round trip *or* a billed
       // API call. Only an explicit refresh looks past it.
@@ -208,6 +213,11 @@ export function NearbySection({
         return;
       }
 
+      // Whatever is saved stays up meanwhile: on a bad connection it may be
+      // the only answer, and that can take a while to find out.
+      if (cached && cached.places.length > 0) {
+        setLoaded({ places: cached.places, ts: cached.ts, old: fresh ? null : "saved" });
+      }
       setStatus("loading");
       setErrorMsg(null);
       try {
