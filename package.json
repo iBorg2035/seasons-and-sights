@@ -20,7 +20,7 @@
     "@vercel/speed-insights": "^2.0.0",
     "ai": "^7.0.31",
     "leaflet": "^1.9.4",
-    "next": "^15.1.6",
+    "next": "^15.5.31",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-leaflet": "^5.0.0",
