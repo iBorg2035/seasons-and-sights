@@ -39,29 +39,40 @@ function localTimeNow(timezone: string): string | null {
   }
 }
 
-/**
- * When it was measured, if that's too long ago to call "right now": this device
- * has no signal and saved it earlier, or the weather service is down. Two hours,
- * so that a device whose clock is a little off doesn't call a new one old.
- */
-function measuredEarlier({ measuredAt, timezone }: WeatherSnapshot): string | null {
-  if (!measuredAt || ageOf(measuredAt) < 2 * 60 * 60 * 1000) return null;
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone ?? undefined,
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(measuredAt));
-}
+/** What the card shows: `from` says when, if it's too old to call "right now". */
+type Shown = WeatherSnapshot & { from: string | null };
 
-/** The place's date today, like the forecast's own: "2026-06-16". */
-function todayThere(timezone: string | null): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: timezone ?? undefined }).format(new Date());
+/**
+ * An old forecast says when it's from, and leaves out the days that are over.
+ * It's old if this device has no signal and saved it earlier, or the weather
+ * service is down. Two hours, so that a device whose clock is a little off
+ * doesn't call a new one old.
+ *
+ * Uses the place's offset, not its time zone's name: a browser that doesn't know
+ * the name throws, which would take the page down.
+ */
+function datedIfOld(weather: WeatherSnapshot): Shown {
+  const { measuredAt, utcOffsetSeconds: offset, daily } = weather;
+  if (!measuredAt || offset == null || ageOf(measuredAt) < 2 * 60 * 60 * 1000) {
+    return { ...weather, from: null };
+  }
+  const there = (time: number) => new Date(time + offset * 1000);
+  const today = there(Date.now()).toISOString().slice(0, 10);
+  return {
+    ...weather,
+    daily: daily.filter((d) => d.date >= today),
+    from: there(Date.parse(measuredAt)).toLocaleString("en-US", {
+      timeZone: "UTC",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }),
+  };
 }
 
 export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
-  const [data, setData] = useState<WeatherSnapshot | null>(null);
+  const [data, setData] = useState<Shown | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -70,27 +81,22 @@ export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
     setError(false);
     fetch(`/api/weather?lat=${lat}&lng=${lng}`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d: WeatherSnapshot) => active && setData(d))
+      // Judged once, as it arrives: a page left open hasn't failed to get a new one.
+      .then((d: WeatherSnapshot) => active && setData(datedIfOld(d)))
       .catch(() => active && setError(true));
     return () => {
       active = false;
     };
   }, [lat, lng]);
 
-  const earlier = data && measuredEarlier(data);
-  // An old forecast's first days may be over.
-  const days = earlier
-    ? data.daily.filter((d) => d.date >= todayThere(data.timezone))
-    : data?.daily;
-
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h3 className="font-semibold text-slate-900">
-        {earlier ? "Last known weather" : "Weather right now"}
+        {data?.from ? "Last known weather" : "Weather right now"}
       </h3>
-      {earlier && (
+      {data?.from && (
         <p className="mt-1 text-sm text-slate-500">
-          From {earlier} there. Couldn&apos;t get anything newer.
+          From {data.from} there, the latest available.
         </p>
       )}
 
@@ -139,7 +145,7 @@ export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
           )}
 
           <div className="mt-4 grid grid-cols-5 gap-2">
-            {days?.slice(0, 5).map((d) => (
+            {data.daily.slice(0, 5).map((d) => (
               <div
                 key={d.date}
                 className="rounded-lg bg-slate-50 p-2 text-center"

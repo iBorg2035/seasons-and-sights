@@ -20,6 +20,8 @@ export interface WeatherSnapshot {
   timezone: string | null;
   /** When this was measured (ISO, UTC). Null if the upstream response omitted it. */
   measuredAt: string | null;
+  /** The place's own time, ahead of UTC. Null if the upstream response omitted it. */
+  utcOffsetSeconds: number | null;
 }
 
 interface OpenMeteoResponse {
@@ -131,6 +133,7 @@ export async function fetchWeather(
     sunset: data.daily?.sunset?.[0] ?? null,
     timezone: data.timezone ?? null,
     measuredAt: measuredAt(data),
+    utcOffsetSeconds: data.utc_offset_seconds ?? null,
   };
 }
 
