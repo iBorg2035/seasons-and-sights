@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
-import { Fraunces, Inter } from "next/font/google";
+// Before the main files, which should win for the few letters both have.
+import "./fonts.css";
+import { fraunces, inter } from "./fonts";
 import { SiteNav } from "@/components/SiteNav";
 import { MigrationRunner } from "@/components/MigrationRunner";
 import { TripCloudSync } from "@/components/TripCloudSync";
@@ -18,19 +20,6 @@ import "./globals.css";
 export const viewport: Viewport = {
   themeColor: "#0d9488",
 };
-
-
-const fraunces = Fraunces({
-  subsets: ["latin"],
-  weight: ["400", "600"],
-  style: ["normal", "italic"],
-  variable: "--font-display",
-});
-
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-body",
-});
 
 const COUNT = REGIONS.length;
 const ogDesc = `Dry/wet seasons, crowds, festivals, sights, and a season-optimizing trip planner across ${COUNT} destinations.`;
