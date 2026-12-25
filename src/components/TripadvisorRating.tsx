@@ -10,6 +10,29 @@ interface TaData {
   ranking: string | null;
 }
 
+/** Whether ratings are set up on this deployment, once a first lookup says. */
+let setUp: Promise<boolean> | null = null;
+
+/**
+ * Null when ratings aren't set up. The first lookup finds that out for the
+ * rest, which wait for it: a trip has one per stop, and without a key every
+ * one of them was a request that could only come back empty.
+ */
+async function lookUp(destination: string): Promise<TaData | null> {
+  const ask = async () => {
+    const res = await fetch(`/api/tripadvisor?q=${encodeURIComponent(destination)}`);
+    return (await res.json()) as TaData & { configured?: boolean };
+  };
+  if (setUp) return (await setUp) ? ask() : null;
+
+  const first = ask();
+  setUp = first.then(
+    (d) => d.configured !== false,
+    () => true // Couldn't tell, so the others find out for themselves.
+  );
+  return first;
+}
+
 /**
  * Fetches and displays Tripadvisor rating for a destination. Degrades
  * gracefully — renders nothing if the API key is absent or the lookup fails.
@@ -19,10 +42,9 @@ export function TripadvisorRating({ destination }: { destination: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/tripadvisor?q=${encodeURIComponent(destination)}`)
-      .then((r) => r.json())
-      .then((d: TaData) => {
-        if (!cancelled && d.found) setData(d);
+    lookUp(destination)
+      .then((d) => {
+        if (!cancelled && d?.found) setData(d);
       })
       .catch(() => {});
     return () => {
