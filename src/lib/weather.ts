@@ -22,7 +22,10 @@ export interface WeatherSnapshot {
 
 interface OpenMeteoResponse {
   timezone?: string;
+  utc_offset_seconds?: number;
   current?: {
+    /** When it was measured, in the place's own time: "2026-06-16T05:15". */
+    time?: string;
     temperature_2m: number;
     precipitation: number;
     weather_code: number;
@@ -36,6 +39,28 @@ interface OpenMeteoResponse {
     sunrise?: string[];
     sunset?: string[];
   };
+}
+
+const MINUTE = 60_000;
+/** Older than this isn't "right now", so it's fetched again. */
+const FRESH = 60 * MINUTE;
+/** With the service down, better than nothing up to here. */
+const USABLE = 3 * 60 * MINUTE;
+/** Past this, a request has stalled rather than being slow. */
+const TIMEOUT = 8_000;
+
+/** How long ago a forecast was measured, in ms. Infinity if it doesn't say. */
+function ageOf({ current, utc_offset_seconds: offset }: OpenMeteoResponse): number {
+  if (!current?.time || offset === undefined) return Infinity;
+  return Date.now() - (Date.parse(`${current.time}Z`) - offset * 1000);
+}
+
+async function askForecast(url: URL, keep: RequestInit): Promise<OpenMeteoResponse> {
+  const res = await fetch(url, { ...keep, signal: AbortSignal.timeout(TIMEOUT) });
+  if (!res.ok) {
+    throw new Error(`Open-Meteo responded ${res.status}`);
+  }
+  return res.json();
 }
 
 /** Fetch current conditions + a short daily forecast from Open-Meteo (no key). */
@@ -57,14 +82,17 @@ export async function fetchWeather(
   url.searchParams.set("forecast_days", "5");
   url.searchParams.set("timezone", "auto");
 
-  // Never a copy kept by Next. Once one expires, Next still hands it out one
-  // more time while it fetches the next, so the first person to open a place in
-  // a week was shown last week's weather. /api/weather does the keeping.
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) {
-    throw new Error(`Open-Meteo responded ${res.status}`);
+  // Next keeps this for half an hour. But once a copy expires, Next hands it out
+  // one more time while it fetches the next, so the first person to open a place
+  // in a week was shown last week's weather. Hence the check on its age.
+  let data = await askForecast(url, { next: { revalidate: 30 * 60 } });
+  if (ageOf(data) > FRESH) {
+    try {
+      data = await askForecast(url, { cache: "no-store" });
+    } catch (err) {
+      if (ageOf(data) > USABLE) throw err;
+    }
   }
-  const data: OpenMeteoResponse = await res.json();
 
   const daily: DailyForecast[] = (data.daily?.time ?? []).map((date, i) => ({
     date,
@@ -143,6 +171,11 @@ export async function fetchClimateNormals(
     }
     if (precip != null) precipSum[month] += precip;
   });
+
+  // The answer is kept for a month, so a partial one mustn't pass for real.
+  if (tempCount.slice(1).some((days) => days === 0)) {
+    throw new Error("incomplete archive data");
+  }
 
   const numYears = years.size || 1;
   return Array.from({ length: 12 }, (_, k) => {

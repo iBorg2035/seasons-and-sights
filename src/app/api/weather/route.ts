@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { fetchWeather } from "@/lib/weather";
 
 /**
- * Vercel keeps an answer for half an hour, then asks again. No
+ * Lets Vercel answer without running this for half an hour. No
  * stale-while-revalidate: it would show one visitor the expired forecast, and
  * the page calls this "right now". Only for a real answer, not an error.
  */
