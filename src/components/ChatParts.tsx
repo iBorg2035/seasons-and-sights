@@ -127,6 +127,15 @@ export function ChatText({ children }: { children: string }) {
   return <div className="whitespace-pre-wrap break-words">{children}</div>;
 }
 
+/** Under a question that nothing has come back for yet. */
+export function ChatThinking() {
+  return (
+    <ChatBubble isUser={false}>
+      <span className="text-slate-400">Thinking…</span>
+    </ChatBubble>
+  );
+}
+
 export function ChatError({ children }: { children: ReactNode }) {
   return (
     <p

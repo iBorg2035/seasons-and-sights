@@ -12,6 +12,7 @@ import {
   ChatMessages,
   ChatPanel,
   ChatText,
+  ChatThinking,
 } from "@/components/ChatParts";
 import type { AssistantChatProps } from "@/components/AssistantChat";
 import { parseSuggestedStops } from "@/lib/assistant/suggested-stops";
@@ -54,9 +55,12 @@ export function ActiveChat({
   className = "",
   onAddStops,
   firstMessage,
+  draft = "",
 }: AssistantChatProps & {
   /** Asked straight away. */
   firstMessage: string;
+  /** Something else that was half typed in the box. */
+  draft?: string;
 }) {
   const tripRef = useRef(tripContext);
   tripRef.current = tripContext;
@@ -77,7 +81,7 @@ export function ActiveChat({
     transport,
   });
 
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(draft);
   // Which suggestions have been applied, by tool-call id → how many were new.
   // Component state, so it resets with the chat and never outlives the trip
   // page it belongs to (TripView is keyed per trip).
@@ -195,6 +199,8 @@ export function ActiveChat({
             </ChatBubble>
           );
         })}
+
+        {busy && messages.at(-1)?.role === "user" && <ChatThinking />}
 
         {error && (
           <ChatError>

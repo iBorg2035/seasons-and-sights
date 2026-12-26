@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ChatBubble,
   ChatError,
@@ -10,6 +10,7 @@ import {
   ChatMessages,
   ChatPanel,
   ChatText,
+  ChatThinking,
 } from "@/components/ChatParts";
 import type { SuggestedStop } from "@/lib/assistant/suggested-stops";
 import type { TripContextPayload } from "@/lib/assistant/types";
@@ -45,6 +46,8 @@ export function AssistantChat(props: AssistantChatProps) {
   const [question, setQuestion] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [failed, setFailed] = useState(false);
+  // Which question is waiting, so one that was stopped can't fail later on.
+  const waiting = useRef(0);
 
   const load = () => loadActiveChat().then((chat) => setActive(() => chat));
 
@@ -53,23 +56,26 @@ export function AssistantChat(props: AssistantChatProps) {
   }
 
   function putBack(text: string) {
+    waiting.current++;
     setQuestion(null);
-    setInput(text);
+    // Unless something else is half typed there, left when a suggestion was picked.
+    setInput((draft) => draft || text);
   }
 
   function ask(text: string) {
+    const mine = ++waiting.current;
     setQuestion(text);
-    setInput("");
     setFailed(false);
     if (Active) return;
     load().catch(() => {
+      if (waiting.current !== mine) return;
       putBack(text);
       setFailed(true);
     });
   }
 
   if (Active && question !== null) {
-    return <Active {...props} firstMessage={question} />;
+    return <Active {...props} firstMessage={question} draft={input} />;
   }
 
   return (
@@ -84,15 +90,13 @@ export function AssistantChat(props: AssistantChatProps) {
               <ChatBubble isUser>
                 <ChatText>{question}</ChatText>
               </ChatBubble>
-              <ChatBubble isUser={false}>
-                <span className="text-slate-400">Thinking…</span>
-              </ChatBubble>
+              <ChatThinking />
             </>
           )}
           {failed && (
             <ChatError>
-              Couldn&apos;t load the assistant. Check your connection and send
-              it again. If that doesn&apos;t help, reload the page.
+              Couldn&apos;t load the assistant. Check your connection and try
+              again. If that doesn&apos;t help, reload the page.
             </ChatError>
           )}
         </ChatMessages>
@@ -101,7 +105,10 @@ export function AssistantChat(props: AssistantChatProps) {
           value={input}
           onChange={setInput}
           busy={question !== null}
-          onAsk={ask}
+          onAsk={(text) => {
+            setInput("");
+            ask(text);
+          }}
           onStop={() => putBack(question ?? "")}
         />
       </ChatPanel>
