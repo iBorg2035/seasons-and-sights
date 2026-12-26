@@ -32,7 +32,7 @@ export default function HomePage() {
         </p>
         <h1 className="mt-3 text-4xl font-semibold leading-[1.05] tracking-tight text-stone-900 sm:text-6xl">
           Travel in the{" "}
-          <span className="italic text-orange-500">right season.</span>
+          <span className="italic text-orange-600 dark:text-orange-500">right season.</span>
         </h1>
         <p className="mt-5 max-w-2xl text-lg leading-relaxed text-stone-600">
           From Southeast Asian monsoons to the Andes, the Himalaya, and the

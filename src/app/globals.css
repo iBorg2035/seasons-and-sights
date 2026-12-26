@@ -86,10 +86,14 @@ h3 {
   color: #475569; /* slate-600 — was slate-500 (#64748b) */
 }
 :root:not(.dark) .text-slate-400 {
-  color: #64748b; /* slate-500 — was slate-400 (#94a3b8) */
+  color: #5b6a80; /* between slate-500 and 600 — slate-500 fell short on tinted pills */
 }
 :root:not(.dark) .text-slate-300 {
   color: #94a3b8; /* slate-400 — was slate-300 (#cbd5e1), rarely used but kept proportional */
+}
+/* Tailwind's rose-600 falls just short on the page and on a pale red hover. */
+:root:not(.dark) .text-rose-600 {
+  color: #c70036; /* rose-700 */
 }
 :root:not(.dark) .text-stone-600 {
   color: #44403c; /* stone-700 — was stone-600 (#78716c) */
@@ -143,17 +147,19 @@ h3 {
 .dark .text-stone-700 {
   color: #aecbd4;
 }
+/* The fainter greys still have to be readable, on tinted surfaces as well as
+   the black page. test/readable-text.test.ts checks each one. */
 .dark .text-slate-600,
 .dark .text-stone-600 {
-  color: #8ba6b2;
+  color: #97b1be;
 }
 .dark .text-slate-500,
 .dark .text-stone-500 {
-  color: #6e8a96;
+  color: #86a2ae;
 }
 .dark .text-slate-400,
 .dark .text-stone-400 {
-  color: #56707c;
+  color: #7d9ba7;
 }
 .dark .text-slate-300 {
   color: #445964;
@@ -222,7 +228,7 @@ h3 {
   }
   .dark .hover\:text-slate-600:hover,
   .dark .hover\:text-stone-600:hover {
-    color: #8ba6b2;
+    color: #97b1be;
   }
   .dark .hover\:text-teal-700:hover,
   .dark .hover\:text-teal-800:hover,
@@ -321,5 +327,5 @@ h3 {
    Primary buttons (bg-sky-800) -> brighter blue; links (text-teal-700) ->
    bright teal. Keeps contrast on the dark navy surfaces. */
 .dark .bg-sky-800 { background-color: #1e7a93; }
-.dark .bg-sky-800:hover { background-color: #248aab; }
-.dark .hover\:bg-sky-900:hover { background-color: #248aab; }
+.dark .bg-sky-800:hover { background-color: #217f9a; }
+.dark .hover\:bg-sky-900:hover { background-color: #217f9a; }

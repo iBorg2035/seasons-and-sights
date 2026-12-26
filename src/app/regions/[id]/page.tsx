@@ -129,7 +129,7 @@ export default async function RegionPage({
       <div className="mb-6 flex flex-wrap items-center gap-4">
         <AddToTripButton
           regionId={region.id}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-600"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-black transition hover:bg-amber-600"
         />
       </div>
       <TripadvisorRating destination={`${region.name}, ${region.country}`} />

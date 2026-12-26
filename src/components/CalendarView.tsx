@@ -228,7 +228,9 @@ export function CalendarView() {
                 >
                   {row.name}
                 </button>
-                <span className="flex flex-none opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100">
+                {/* Out of the way until hovered or focused. A touch screen
+                    can't hover, so there it always shows. */}
+                <span className="flex flex-none transition group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
                   <button
                     onClick={() => remove(row)}
                     aria-label={`Delete ${row.name}`}

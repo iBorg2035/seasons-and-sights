@@ -31,7 +31,7 @@ export default function Error({
       <div className="mt-6 flex justify-center gap-3">
         <button
           onClick={reset}
-          className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-600"
+          className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-black transition hover:bg-amber-600"
         >
           Try again
         </button>

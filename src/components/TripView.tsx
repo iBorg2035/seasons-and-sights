@@ -535,7 +535,7 @@ export function TripView({
   if (!trip) {
     return (
       <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center">
-        <p className="text-slate-600">This trip couldn&apos;t be found.</p>
+        <h1 className="text-lg font-semibold text-slate-900">This trip couldn&apos;t be found.</h1>
         <Link
           href="/trips"
           className="mt-4 inline-block rounded-xl bg-sky-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-900"
@@ -593,33 +593,36 @@ export function TripView({
           <span className="flex-none text-slate-200" aria-hidden>
             /
           </span>
-          {renaming ? (
-            <input
-              autoFocus
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitRename();
-                if (e.key === "Escape") setRenaming(false);
-              }}
-              aria-label="Trip name"
-              placeholder="Name this trip…"
-              className="min-w-0 flex-1 rounded-lg border border-teal-400 px-2 py-1 text-sm font-semibold text-slate-900 outline-none focus:border-teal-500"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setNameDraft(trip.name);
-                setRenaming(true);
-              }}
-              title="Rename trip"
-              className="min-w-0 flex-1 truncate text-left text-base font-bold text-slate-900 hover:text-teal-700"
-            >
-              {trip.name}
-            </button>
-          )}
+          {/* In the text font, not the headings' display one. */}
+          <h1 className="flex min-w-0 flex-1 [&>*]:font-[family-name:var(--font-body)] [&>*]:tracking-normal">
+            {renaming ? (
+              <input
+                autoFocus
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitRename();
+                  if (e.key === "Escape") setRenaming(false);
+                }}
+                aria-label="Trip name"
+                placeholder="Name this trip…"
+                className="min-w-0 flex-1 rounded-lg border border-teal-400 px-2 py-1 text-sm font-semibold text-slate-900 outline-none focus:border-teal-500"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setNameDraft(trip.name);
+                  setRenaming(true);
+                }}
+                title="Rename trip"
+                className="min-w-0 flex-1 truncate text-left text-base font-bold text-slate-900 hover:text-teal-700"
+              >
+                {trip.name}
+              </button>
+            )}
+          </h1>
           <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto sm:flex-none">
             <SyncBadge />
             {/* Saving is explicit now, so whether there are pending changes is
@@ -653,7 +656,7 @@ export function TripView({
               type="button"
               onClick={handleSave}
               disabled={!dirty || saving}
-              className="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+              className="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-semibold text-black transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
             >
               {saving ? "Saving…" : dirty ? "Save" : "Saved"}
             </button>
@@ -773,7 +776,7 @@ export function TripView({
       </div>
 
       {/* Sections */}
-      <main className="mx-auto max-w-5xl space-y-12 px-4 py-8">
+      <div className="mx-auto max-w-5xl space-y-12 px-4 py-8">
         {saveError && (
           <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
             Couldn&apos;t save this trip. Check that browser storage is enabled
@@ -869,7 +872,7 @@ export function TripView({
           <h2 className="mb-4 text-lg font-semibold text-slate-900">Map</h2>
           <MapSection trip={trip} today={today} />
         </section>
-      </main>
+      </div>
 
       {inviteOpen && user && canManageEditors && (
         <InviteEditorDialog

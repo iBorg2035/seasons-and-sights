@@ -122,7 +122,7 @@ describe("the trip's bar on a phone", () => {
   it("can wrap its actions onto their own line instead of off the screen", async () => {
     const { container } = await renderTrip();
     const name = screen.getByRole("button", { name: "Long weekend in Kyoto" });
-    const row = name.parentElement!;
+    const row = name.closest("h1")!.parentElement!;
     expect(row.className).toMatch(/\bflex-wrap\b/);
     const actions = screen.getByRole("button", { name: "More actions" }).closest("div.relative")!
       .parentElement!;
