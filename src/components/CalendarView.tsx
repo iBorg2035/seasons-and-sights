@@ -157,6 +157,8 @@ export function CalendarView() {
 
   function remove(row: Row) {
     if (!row.trip) return;
+    // As the trip page asks: the ✕ is small and next to the trip's name.
+    if (!window.confirm(`Delete "${row.name}"? This can't be undone.`)) return;
     if (!deleteSavedTrip(row.trip.id)) {
       setDeleteError(true);
       return;
@@ -235,7 +237,7 @@ export function CalendarView() {
                     onClick={() => remove(row)}
                     aria-label={`Delete ${row.name}`}
                     title="Delete"
-                    className="rounded px-1 text-xs text-slate-400 hover:text-rose-600"
+                    className="rounded px-1 text-xs text-slate-400 hover:text-rose-600 [@media(hover:none)]:px-3 [@media(hover:none)]:py-2"
                   >
                     ✕
                   </button>
