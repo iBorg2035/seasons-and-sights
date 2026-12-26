@@ -98,7 +98,7 @@ export default function PrivacyPage() {
           When signed in, you can <strong>export your trips</strong> and{" "}
           <strong>delete your account and data</strong> from the account menu.
           You can also email us at{" "}
-          <a className="text-amber-600 hover:underline" href={`mailto:${CONTACT_EMAIL}`}>
+          <a className="text-amber-700 hover:underline" href={`mailto:${CONTACT_EMAIL}`}>
             {CONTACT_EMAIL}
           </a>{" "}
           for any data request.
@@ -115,11 +115,11 @@ export default function PrivacyPage() {
 
       <p className="text-sm text-slate-500">
         See also our{" "}
-        <Link href="/terms" className="text-amber-600 hover:underline">
+        <Link href="/terms" className="text-amber-700 hover:underline">
           Terms of Use
         </Link>{" "}
         and{" "}
-        <Link href="/about" className="text-amber-600 hover:underline">
+        <Link href="/about" className="text-amber-700 hover:underline">
           About the data
         </Link>
         .

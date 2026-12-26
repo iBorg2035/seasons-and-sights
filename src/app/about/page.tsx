@@ -53,11 +53,11 @@ export default function AboutPage() {
           Visa, health, safety, and price details are <strong>indicative</strong>{" "}
           and change often. Always confirm with official sources for your
           nationality before travelling — see the{" "}
-          <Link href="/terms" className="text-amber-600 hover:underline">
+          <Link href="/terms" className="text-amber-700 hover:underline">
             Terms
           </Link>{" "}
           and{" "}
-          <Link href="/privacy" className="text-amber-600 hover:underline">
+          <Link href="/privacy" className="text-amber-700 hover:underline">
             Privacy Policy
           </Link>
           .

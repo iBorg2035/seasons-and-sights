@@ -104,9 +104,14 @@ function chooseMonth(root: HTMLElement, month: string) {
   });
 }
 
+/** A destination's card, found by the link inside it. */
+function cardOf(root: ParentNode, regionId: string): Element {
+  return root.querySelector(`a[href="/regions/${regionId}"]`)!.closest(".group")!;
+}
+
 /** The season badge on a destination's card, e.g. "Wet season now". */
 function cardBadge(root: ParentNode, regionId: string): string | undefined {
-  const card = root.querySelector(`a[href="/regions/${regionId}"]`)!;
+  const card = cardOf(root, regionId);
   return [...card.querySelectorAll("span")]
     .map((span) => span.textContent ?? "")
     .find((text) => /^(Dry|Shoulder|Wet) season( now)?$/.test(text));
@@ -114,7 +119,7 @@ function cardBadge(root: ParentNode, regionId: string): string | undefined {
 
 /** The month a destination card's season strip outlines. */
 function cardStripMonth(root: ParentNode, regionId: string): string | undefined {
-  const card = root.querySelector(`a[href="/regions/${regionId}"]`)!;
+  const card = cardOf(root, regionId);
   return card.querySelector(".ring-2")?.getAttribute("title")?.split(":")[0];
 }
 

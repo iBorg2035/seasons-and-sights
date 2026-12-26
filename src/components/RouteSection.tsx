@@ -264,7 +264,7 @@ export function RouteSection({
                   {i + 1}
                 </span>
                 {leg.region.name}
-                <span className="text-xs text-slate-500/80">
+                <span className="text-xs text-slate-500">
                   · {formatLegStay(leg)}
                 </span>
               </span>

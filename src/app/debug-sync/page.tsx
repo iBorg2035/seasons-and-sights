@@ -208,7 +208,7 @@ export default function DebugSyncPage() {
           error is shown instead of being hidden.{" "}
           <Link
             href="/"
-            className="font-medium text-amber-600 hover:underline"
+            className="font-medium text-amber-700 hover:underline"
           >
             ← Back to explore
           </Link>

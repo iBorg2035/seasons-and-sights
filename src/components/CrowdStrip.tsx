@@ -26,7 +26,7 @@ export function CrowdStrip({
             <div key={label} className="flex-1">
               <div
                 title={`${label}: ${meta.label}`}
-                className={`flex h-9 items-center justify-center rounded text-[10px] font-bold text-white/95 ${meta.dot} opacity-90 transition ${
+                className={`flex h-9 items-center justify-center rounded text-[10px] font-bold text-black ${meta.dot} opacity-90 transition ${
                   isRinged ? "ring-2 ring-slate-900 ring-offset-1" : ""
                 }`}
               >
@@ -45,7 +45,7 @@ export function CrowdStrip({
           {LEVELS.map((l) => (
             <span key={l} className="inline-flex items-center gap-1.5">
               <span
-                className={`flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[8px] font-bold text-white ${CROWD_META[l].dot}`}
+                className={`flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[8px] font-bold text-black ${CROWD_META[l].dot}`}
               >
                 {CROWD_META[l].letter}
               </span>

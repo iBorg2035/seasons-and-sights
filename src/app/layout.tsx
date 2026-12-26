@@ -97,7 +97,7 @@ export default function RootLayout({
         <main id="main" className="mx-auto max-w-6xl px-4 py-10">
           {children}
         </main>
-        <footer className="mx-auto max-w-6xl px-4 py-10 text-xs text-stone-400">
+        <footer className="mx-auto max-w-6xl px-4 py-10 text-xs text-stone-500">
           <p>
             Season data is curated climatology; live weather & historical normals
             from Open-Meteo; photos via Wikipedia. Accommodation links open
@@ -118,7 +118,7 @@ export default function RootLayout({
               worker used to be invisible — the app looked deployed and behaved
               like the previous release, with nothing to compare. This makes
               "did the fix reach my phone?" answerable by looking. */}
-          <p className="mt-3 font-mono text-[10px] text-stone-300">
+          <p className="mt-3 font-mono text-[10px]">
             build {(process.env.NEXT_PUBLIC_BUILD_ID || "dev").slice(0, 7)}
           </p>
         </footer>

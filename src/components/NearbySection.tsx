@@ -451,7 +451,7 @@ export function NearbySection({
                     <span>{formatDistance(p.distanceKm)}</span>
                     {p.openNow != null && (
                       <>
-                        <span className="text-slate-300">·</span>
+                        <span className="text-slate-300" aria-hidden>·</span>
                         <span
                           className={
                             p.openNow ? "text-emerald-600" : "text-slate-400"
@@ -463,7 +463,7 @@ export function NearbySection({
                     )}
                     {p.address && (
                       <>
-                        <span className="text-slate-300">·</span>
+                        <span className="text-slate-300" aria-hidden>·</span>
                         <span className="truncate">{p.address}</span>
                       </>
                     )}

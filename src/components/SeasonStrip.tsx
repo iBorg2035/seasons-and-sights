@@ -50,7 +50,7 @@ export function SeasonStrip({
           const isRinged = ringSet ? ringSet.has(month) : month === ringMonth;
           const isNow = month === nowMonth;
           const title = note ? `${label}: ${note}` : `${label}: ${meta.label}`;
-          const cellClass = `flex h-9 w-full items-center justify-center rounded text-[11px] font-bold text-white/95 ${meta.dot} transition ${
+          const cellClass = `flex h-9 w-full items-center justify-center rounded text-[11px] font-bold text-black ${meta.dot} transition ${
             isRinged
               ? "ring-2 ring-slate-900 ring-offset-1"
               : "opacity-90"
@@ -60,7 +60,7 @@ export function SeasonStrip({
               : "hover:opacity-100"
           } ${
             note
-              ? "relative after:absolute after:right-0.5 after:top-0.5 after:text-[8px] after:text-white/90 after:content-['•']"
+              ? "relative after:absolute after:right-0.5 after:top-0.5 after:text-[8px] after:text-black after:content-['•']"
               : ""
           }`;
 
@@ -102,7 +102,7 @@ export function SeasonStrip({
           {ALL_SEASONS.map((s) => (
             <span key={s} className="inline-flex items-center gap-1.5">
               <span
-                className={`flex h-3.5 w-3.5 items-center justify-center rounded-full text-[8px] font-bold text-white ${SEASON_META[s].dot}`}
+                className={`flex h-3.5 w-3.5 items-center justify-center rounded-full text-[8px] font-bold text-black ${SEASON_META[s].dot}`}
               >
                 {SEASON_META[s].letter}
               </span>

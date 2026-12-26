@@ -38,16 +38,11 @@ export function RegionCard({
   const { season } = climateForMonth(region, activeMonth);
 
   return (
-    <Link
-      href={`/regions/${region.id}`}
-      className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md"
-    >
-      {/* Stretched-link overlay: makes the whole card the navigation target so
-          the Add-to-trip button can be a real sibling button (interactive
-          content nested inside an <a> is invalid HTML) while staying clickable
-          via z-index. The overlay sits above the static content (z-10) and the
-          add button above the overlay (z-20). */}
-      <span className="absolute inset-0 z-10" aria-hidden="true" />
+    // The link is on the name, stretched over the whole card (its after:, z-10),
+    // with the Add-to-trip button above it (z-20). The card itself can't be the
+    // link: a button inside one is invalid HTML, and a screen reader read the
+    // card out as one long link with the button lost in it.
+    <div className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-teal-600">
       <div className="relative">
         <DestinationImage
           src={region.photo}
@@ -55,19 +50,19 @@ export function RegionCard({
           className="h-36 w-full"
           sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
         />
-        <div className="absolute right-2 top-2">
+        {/* On the card's own colour: the badge is see-through in dark mode, and
+            its text was lost on a bright photo. */}
+        <div className="absolute right-2 top-2 flex rounded-full bg-white">
           <SeasonBadge season={season} suffix={isNow ? "now" : undefined} />
         </div>
-        <AddToTripButton
-          regionId={region.id}
-          className="absolute left-2 top-2 z-20 rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur transition hover:bg-white dark:bg-black/60 dark:hover:bg-black/75"
-        />
       </div>
 
-      <div className="relative flex flex-col gap-3 p-5">
+      <div className="flex flex-col gap-3 p-5">
         <div>
           <h3 className="font-semibold text-slate-900 group-hover:text-teal-700">
-            {region.name}
+            <Link href={`/regions/${region.id}`} className="after:absolute after:inset-0 after:z-10">
+              {region.name}
+            </Link>
           </h3>
           <p className="text-sm text-slate-500">
             {region.country} · {region.continent}
@@ -85,6 +80,13 @@ export function RegionCard({
           {bestMonths(region)}
         </p>
       </div>
-    </Link>
+
+      {/* Shown on the photo but read after the name, so it's clear which
+          destination it adds. */}
+      <AddToTripButton
+        regionId={region.id}
+        className="absolute left-2 top-2 z-20 rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur transition hover:bg-white dark:bg-black/75 dark:hover:bg-black/90"
+      />
+    </div>
   );
 }

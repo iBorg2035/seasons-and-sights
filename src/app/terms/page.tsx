@@ -60,7 +60,7 @@ export default function TermsPage() {
 
       <p className="text-sm text-slate-500">
         See also our{" "}
-        <Link href="/privacy" className="text-amber-600 hover:underline">
+        <Link href="/privacy" className="text-amber-700 hover:underline">
           Privacy Policy
         </Link>
         .

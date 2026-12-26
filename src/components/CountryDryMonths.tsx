@@ -39,7 +39,7 @@ export function CountryDryMonths({
             ).toFixed(2)})`,
           }}
         >
-          <div className="text-xs font-medium text-slate-600">
+          <div className="text-xs font-medium text-slate-700">
             {MONTH_NAMES[i]}
           </div>
           <div className="text-sm font-semibold text-slate-900">{count}</div>

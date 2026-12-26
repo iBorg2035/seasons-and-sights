@@ -87,7 +87,7 @@ export function PreDepartureChecklist({
                 <span
                   className={`flex h-5 w-5 flex-none items-center justify-center rounded-md border text-[11px] ${
                     checked
-                      ? "border-emerald-500 bg-emerald-500 text-white"
+                      ? "border-emerald-500 bg-emerald-500 text-black"
                       : "border-slate-300 text-transparent"
                   }`}
                   aria-hidden
