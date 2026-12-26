@@ -25,7 +25,7 @@ import { isBooked } from "@/lib/saved-trips";
 import { packingList } from "@/lib/packing";
 import { assessTripHealth } from "@/lib/trip-health";
 import { visaCheckUrl, visaFor, type Passport } from "@/lib/visa";
-import { fetchWeather } from "@/lib/weather";
+import { datedIfOld, fetchWeather } from "@/lib/weather";
 import type { Continent, Season, SightType } from "@/types";
 import type { TripContextPayload } from "@/lib/assistant/types";
 
@@ -395,11 +395,14 @@ export async function getLiveWeatherForRegion(regionId: string) {
   const r = getRegion(regionId);
   if (!r) return { error: `Unknown destination id: ${regionId}` };
   try {
-    const weather = await fetchWeather(r.lat, r.lng);
+    const weather = datedIfOld(await fetchWeather(r.lat, r.lng));
     return {
       id: r.id,
       name: r.name,
       timezone: weather.timezone,
+      ...(weather.from && {
+        note: `Live weather is unavailable. This is from ${weather.from}, local time there. Say so, and don't call it current.`,
+      }),
       current: weather.current,
       sunrise: weather.sunrise,
       sunset: weather.sunset,

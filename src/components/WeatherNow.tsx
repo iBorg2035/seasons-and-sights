@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { WeatherSnapshot } from "@/lib/weather";
-import { describeWeather } from "@/lib/weather";
+import type { DatedWeather, WeatherSnapshot } from "@/lib/weather";
+import { datedIfOld, describeWeather } from "@/lib/weather";
 import { MONTH_NAMES } from "@/lib/season";
 
 function dayLabel(iso: string): string {
@@ -40,7 +40,7 @@ function localTimeNow(timezone: string): string | null {
 }
 
 export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
-  const [data, setData] = useState<WeatherSnapshot | null>(null);
+  const [data, setData] = useState<DatedWeather | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -49,7 +49,8 @@ export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
     setError(false);
     fetch(`/api/weather?lat=${lat}&lng=${lng}`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d: WeatherSnapshot) => active && setData(d))
+      // Judged once, as it arrives: a page left open hasn't failed to get a new one.
+      .then((d: WeatherSnapshot) => active && setData(datedIfOld(d)))
       .catch(() => active && setError(true));
     return () => {
       active = false;
@@ -58,7 +59,14 @@ export function WeatherNow({ lat, lng }: { lat: number; lng: number }) {
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="font-semibold text-slate-900">Weather right now</h3>
+      <h3 className="font-semibold text-slate-900">
+        {data?.from ? "Last known weather" : "Weather right now"}
+      </h3>
+      {data?.from && (
+        <p className="mt-1 text-sm text-slate-500">
+          From {data.from} there, the latest available.
+        </p>
+      )}
 
       {error && (
         <p className="mt-2 text-sm text-slate-400">Live weather unavailable.</p>

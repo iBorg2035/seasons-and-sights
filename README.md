@@ -71,8 +71,8 @@ env (see [`.env.example`](.env.example)). No code change needed.
   Japan's Obon, holiday spikes).
 - **Live weather** ([`src/lib/weather.ts`](src/lib/weather.ts)) and **historical
   climate normals** (2019–2023 avg rain + temperature) are fetched through
-  `/api/weather` and `/api/climate` and cached; both are non-blocking
-  enhancements over the curated data.
+  `/api/weather` (kept for up to half an hour) and `/api/climate` (kept for a month);
+  both are non-blocking enhancements over the curated data.
 - **Booking links** ([`src/lib/booking.ts`](src/lib/booking.ts)) are prefilled
   Booking.com search deep-links — no partner API required. Check-in dates default
   to the selected month (15-night stay) via `datesForMonth`.
