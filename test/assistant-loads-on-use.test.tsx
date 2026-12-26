@@ -149,7 +149,9 @@ describe("the first question", () => {
     render(ui);
     type("Is it rainy?");
     press("Send");
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn.t load the assistant/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /Couldn.t load the assistant.* save your changes and reload the page/
+    );
     expect(box().value).toBe("Is it rainy?");
 
     signal = true;

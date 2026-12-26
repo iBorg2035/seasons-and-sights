@@ -37,7 +37,9 @@ type ActiveChat = Awaited<ReturnType<typeof loadActiveChat>>;
  * It starts loading as soon as the chat is touched, so it's usually here in time.
  *
  * With no signal it can't load. That must not take the trip down with it, so the
- * question goes back in the box, ready to send again.
+ * question goes back in the box, ready to send again. Nor can it if a new version
+ * of the site has replaced its file since this page was opened, which only a
+ * reload puts right.
  */
 export function AssistantChat(props: AssistantChatProps) {
   const { tripContext, compact = false, className } = props;
@@ -96,7 +98,8 @@ export function AssistantChat(props: AssistantChatProps) {
           {failed && (
             <ChatError>
               Couldn&apos;t load the assistant. Check your connection and try
-              again. If that doesn&apos;t help, reload the page.
+              again. If that doesn&apos;t help,{" "}
+              {forTrip && "save your changes and "}reload the page.
             </ChatError>
           )}
         </ChatMessages>
